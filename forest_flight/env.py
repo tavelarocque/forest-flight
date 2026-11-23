@@ -1,0 +1,294 @@
+"""Gymnasium environment: fly from the start to a goal through a random forest.
+
+One episode:
+    reset  -> a new forest is generated, the vehicle starts hovering at the origin
+    step   -> the policy sends [thrust, roll rate, pitch rate, yaw rate], 50 times a second
+    ends   -> on reaching the goal, on a crash, on leaving the flight volume, or on timeout
+
+Everything the policy observes is something a small real drone could measure on board
+(its own velocity, tilt and spin, the range beams) plus the direction to the goal.
+"""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import gymnasium as gym
+import mujoco
+import numpy as np
+
+from .controller import RateController
+from .forest import generate_forest
+from .model import GRAVITY, QuadParams
+from .sim import QuadSim
+
+# Forest seeds below this are for training. Seeds at or above it are held out for
+# evaluation, so a reported success rate is always on forests the policy never saw.
+EVAL_SEED_START = 1_000_000
+
+START = np.array([0.0, 0.0, 1.0])
+MAX_RATES = np.array([6.0, 6.0, 3.0])  # rad/s commanded at action = 1: roll, pitch, yaw
+SUCCESS_RADIUS = 0.4  # m
+Y_LIMIT = 4.5  # m, flight volume half-width
+Z_LIMITS = (0.1, 2.6)  # m, floor and ceiling (trees are 3 m, so no flying over them)
+
+FAULTS = (None, "centre5", "left_half", "random5")
+
+R_PROGRESS = 1.0  # per metre of distance closed
+R_SUCCESS = 5.0
+R_CRASH = -10.0
+R_SPEED = -0.05  # times squared speed above the limit, per step
+R_LOOK = -0.03  # per step when flying fully sideways or backward, 0 when nose-first
+R_SMOOTH = -0.01  # times squared change in action
+R_RATE = -0.002  # times squared rate command
+R_NEAR = -0.1  # per step at zero clearance, fading to 0 at NEAR_DIST
+NEAR_DIST = 0.5  # m
+
+
+class ForestFlightEnv(gym.Env):
+    metadata = {"render_modes": []}
+
+    def __init__(
+        self,
+        density: float | tuple[float, float] = 0.0,
+        goal_distance: float = 10.0,
+        max_seconds: float = 15.0,
+        speed_limit: float = 2.5,
+        control_hz: int = 50,
+        range_noise: float = 0.0,
+        range_dropout: float = 0.0,
+        fault: str | None = None,
+        params: QuadParams = QuadParams(),
+    ):
+        """density: trees per square metre (0 is an empty field). A (low, high) pair
+            draws a new density uniformly from that range every episode.
+        speed_limit: m/s. Going faster is penalised, because the beams only reach 4 m.
+        range_noise: standard deviation of noise added to each range reading, m.
+        range_dropout: probability that a beam returns nothing on a given step.
+        fault: beams that are dead for the whole flight and read "nothing there":
+            "centre5"   the five beams nearest the nose (within 12 degrees)
+            "left_half" every fan beam to the left of the nose
+            "random5"   five fan beams chosen at random each flight
+        """
+        super().__init__()
+        self.params = params
+        self.density_range = (
+            (float(density), float(density)) if np.isscalar(density) else tuple(density)
+        )
+        self.density = self.density_range[0]
+        self.speed_limit = speed_limit
+        self.goal_distance = goal_distance
+        self.range_noise = range_noise
+        self.range_dropout = range_dropout
+        assert fault in FAULTS, f"unknown fault {fault!r}"
+        self.fault = fault
+        self._dead = np.zeros(params.n_ranges, dtype=bool)
+        self.substeps = int(round(1.0 / (control_hz * params.timestep)))
+        self.max_steps = int(max_seconds * control_hz)
+        self._rate_ctrl = RateController(params)
+        self._J = tuple(float(j) for j in params.inertia)
+        self._k = tuple(float(j) * self._rate_ctrl.rate_gain for j in params.inertia)
+        self._mixer_rows = [tuple(float(v) for v in row) for row in np.linalg.inv(params.mixer())]
+        self._weight = params.mass * GRAVITY
+
+        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
+        self.action_space = gym.spaces.Box(-1.0, 1.0, (4,), np.float32)
+
+        self.sim: QuadSim | None = None
+        self.goal = np.zeros(3)
+        self.forest_seed = -1
+        self._built: tuple[int, float] | None = None
+        self._prev_action = np.zeros(4)
+        self._prev_dist = 0.0
+        self._steps = 0
+
+    # ------------------------------------------------------------------ reset
+    def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
+        """options may contain "forest_seed" to request one specific forest."""
+        super().reset(seed=seed)
+        options = options or {}
+        self.forest_seed = int(
+            options.get("forest_seed", self.np_random.integers(0, EVAL_SEED_START))
+        )
+        # Start conditions come from the forest seed, so one seed is one exact episode.
+        rng = np.random.default_rng(self.forest_seed)
+        self.goal = np.array([self.goal_distance, rng.uniform(-2.0, 2.0), rng.uniform(0.8, 1.4)])
+        yaw = rng.uniform(-0.5, 0.5)
+        self.density = float(rng.uniform(*self.density_range))
+        self._dead = self._choose_dead_beams(rng)
+
+        built = (self.forest_seed, self.density)
+        if self.sim is not None and self._built == built:
+            pass  # same forest as last episode: keep the model, just reset the vehicle
+        elif self.density > 0.0:
+            trees = generate_forest(
+                seed=self.forest_seed,
+                density=self.density,
+                x_range=(1.5, self.goal_distance - 1.5),
+                y_range=(-5.0, 5.0),
+                keep_clear=[(START[0], START[1], 1.0), (self.goal[0], self.goal[1], 1.0)],
+            )
+            self.sim = QuadSim(self.params, trees=trees, start=START)
+        elif self.sim is None or self.sim.trees:
+            self.sim = QuadSim(self.params, start=START)  # empty field, reused when possible
+        self._built = built
+        self.sim.reset(pos=START, yaw=yaw)
+        self.sim.show_goal(self.goal)
+
+        self._prev_action = np.zeros(4)
+        self._prev_dist = float(np.linalg.norm(self.goal - self.sim.pos))
+        self._steps = 0
+        return self._observe(), {"forest_seed": self.forest_seed}
+
+    # ------------------------------------------------------------------- step
+    def step(self, action):
+        action = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
+        thrust = self._weight * (1.0 + action[0])  # 0 to twice the weight, hover at 0
+        rate_cmd = action[1:] * MAX_RATES
+        crashed = self._advance_rates(thrust, rate_cmd)
+        return self._finish_step(action, crashed)
+
+    def _advance_rates(self, thrust: float, rate_cmd: np.ndarray) -> bool:
+        """The same maths as RateController, written out in plain floats.
+
+        This loop runs 500 times per simulated second, and at this size NumPy's per-call
+        overhead costs more than the arithmetic. A test checks it against RateController.
+        """
+        sim = self.sim
+        model, data = sim.model, sim.data
+        qvel, ctrl = data.qvel, data.ctrl
+        jx, jy, jz = self._J
+        kx, ky, kz = self._k
+        rx, ry, rz = (float(r) for r in rate_cmd)
+        rows = self._mixer_rows
+        f_max = self.params.max_thrust
+        for _ in range(self.substeps):
+            wx, wy, wz = float(qvel[3]), float(qvel[4]), float(qvel[5])
+            tx = kx * (rx - wx) + (wy * jz * wz - wz * jy * wy)
+            ty = ky * (ry - wy) + (wz * jx * wx - wx * jz * wz)
+            tz = kz * (rz - wz) + (wx * jy * wy - wy * jx * wx)
+            for i, (m0, m1, m2, m3) in enumerate(rows):
+                f = m0 * thrust + m1 * tx + m2 * ty + m3 * tz
+                ctrl[i] = 0.0 if f < 0.0 else (f_max if f > f_max else f)
+            mujoco.mj_step(model, data)
+            if data.ncon and sim.collided:
+                return True
+        return False
+
+    def step_pilot(self, pilot: Callable[[QuadSim], np.ndarray]):
+        """Advance one control step with a hand-written pilot instead of the policy.
+
+        pilot(sim) returns four rotor thrusts and is called on every physics step. Used
+        to run classical baselines through exactly the same episodes and scoring.
+        """
+        crashed = self._advance(pilot)
+        return self._finish_step(np.zeros(4), crashed)
+
+    def _advance(self, thrust_fn: Callable[[QuadSim], np.ndarray]) -> bool:
+        sim = self.sim
+        for _ in range(self.substeps):
+            sim.step(thrust_fn(sim))
+            if sim.collided:
+                return True
+        return False
+
+    def _finish_step(self, action: np.ndarray, crashed: bool):
+        self._steps += 1
+        pos = self.sim.pos
+        dist = float(np.linalg.norm(self.goal - pos))
+        out = (
+            not (-2.0 <= pos[0] <= self.goal_distance + 2.0)
+            or abs(pos[1]) > Y_LIMIT
+            or not (Z_LIMITS[0] <= pos[2] <= Z_LIMITS[1])
+        )
+        success = dist < SUCCESS_RADIUS and not crashed and not out
+
+        reward = R_PROGRESS * (self._prev_dist - dist)
+        reward += R_SMOOTH * float(np.sum((action - self._prev_action) ** 2))
+        reward += R_RATE * float(np.sum(action[1:] ** 2))
+        vel = self.sim.vel
+        speed = float(np.linalg.norm(vel))
+        if speed > self.speed_limit:
+            reward += R_SPEED * (speed - self.speed_limit) ** 2
+        ground_speed = float(np.hypot(vel[0], vel[1]))
+        if ground_speed > 0.5:
+            # The dense beams face forward, so flying nose-first is flying with eyes open.
+            nose = self.sim.rot[:2, 0]
+            cos = float(nose @ vel[:2]) / (ground_speed * max(float(np.linalg.norm(nose)), 1e-6))
+            reward += R_LOOK * 0.5 * (1.0 - cos)
+        clearance = float(self.sim.ranges[: self.params.n_beams].min())
+        if clearance < NEAR_DIST:
+            reward += R_NEAR * (NEAR_DIST - clearance) / NEAR_DIST
+        if success:
+            reward += R_SUCCESS
+        elif crashed or out:
+            reward += R_CRASH
+
+        self._prev_dist = dist
+        self._prev_action = action
+        terminated = bool(success or crashed or out)
+        truncated = bool(not terminated and self._steps >= self.max_steps)
+        info = {
+            "is_success": success,
+            "crashed": bool(crashed),
+            "out_of_bounds": bool(out and not crashed),
+            "distance": dist,
+            "time": self._steps * self.substeps * self.params.timestep,
+            "density": self.density,
+            "forest_seed": self.forest_seed,
+        }
+        return self._observe(), float(reward), terminated, truncated, info
+
+    # ---------------------------------------------------------------- sensing
+    def sense(self) -> np.ndarray:
+        """Range readings in metres as the vehicle receives them, noise and dropout included.
+
+        The learned policy and the classical pilots both read the sensor through here, so
+        a degraded sensor degrades every pilot the same way.
+        """
+        ranges = self.sim.ranges
+        if self.range_noise > 0.0:
+            ranges = ranges + self.np_random.normal(0.0, self.range_noise, ranges.shape)
+        if self.range_dropout > 0.0:
+            ranges = np.where(
+                self.np_random.random(ranges.shape) < self.range_dropout,
+                self.params.beam_range,
+                ranges,
+            )
+        ranges = np.clip(ranges, 0.0, self.params.beam_range)
+        if self._dead.any():
+            ranges = np.where(self._dead, self.params.beam_range, ranges)
+        return ranges
+
+    def _choose_dead_beams(self, rng: np.random.Generator) -> np.ndarray:
+        angles = np.asarray(self.params.beam_angles)
+        dead = np.zeros(self.params.n_ranges, dtype=bool)
+        fan = np.flatnonzero(np.abs(angles) <= 60.0)
+        if self.fault == "centre5":
+            dead[np.flatnonzero(np.abs(angles) <= 12.0)] = True
+        elif self.fault == "left_half":
+            dead[np.flatnonzero((angles > 0.0) & (angles <= 60.0))] = True
+        elif self.fault == "random5":
+            dead[rng.choice(fan, size=5, replace=False)] = True
+        return dead
+
+    # ------------------------------------------------------------ observation
+    def _observe(self) -> np.ndarray:
+        sim = self.sim
+        rot = sim.rot
+        to_goal = self.goal - sim.pos
+        dist = float(np.linalg.norm(to_goal))
+
+        ranges = self.sense()
+
+        return np.concatenate(
+            [
+                rot.T @ sim.vel / 5.0,  # velocity as the vehicle feels it (body frame)
+                -rot[2],  # which way is down, in the body frame: encodes roll and pitch
+                sim.omega / 10.0,  # spin rate
+                rot.T @ (to_goal / max(dist, 1e-6)),  # direction to the goal, body frame
+                [min(dist, 10.0) / 10.0],  # distance to the goal
+                ranges / self.params.beam_range,  # the range beams
+                self._prev_action,  # the last command, so the policy can be smooth
+            ]
+        ).astype(np.float32)

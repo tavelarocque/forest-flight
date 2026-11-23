@@ -1,0 +1,28 @@
+
+density 0.4 trees/m^2, 200 held-out forests, range noise 0.0 m, dropout 0.0, fault None, speed limit 2.5 m/s
+pilot                 success%   crash%    out% timeout%  time (s)
+blind straight line       26.0     74.0     0.0      0.0       4.7
+classical gap pilot       79.0     19.0     2.0      0.0       4.7
+learned forest_v1         95.0      5.0     0.0      0.0       4.1
+learned forest_v2         90.0     10.0     0.0      0.0       4.2
+
+density 0.5 trees/m^2, 200 held-out forests, range noise 0.0 m, dropout 0.0, fault None, speed limit 2.5 m/s
+pilot                 success%   crash%    out% timeout%  time (s)
+blind straight line       13.5     86.5     0.0      0.0       4.7
+classical gap pilot       66.5     32.5     1.0      0.0       5.1
+learned forest_v1         88.5     11.5     0.0      0.0       4.2
+learned forest_v2         83.5     16.5     0.0      0.0       4.3
+
+density 0.6 trees/m^2, 200 held-out forests, range noise 0.0 m, dropout 0.0, fault None, speed limit 2.5 m/s
+pilot                 success%   crash%    out% timeout%  time (s)
+blind straight line        9.0     91.0     0.0      0.0       4.7
+classical gap pilot       53.0     41.0     6.0      0.0       5.8
+learned forest_v1         85.0     15.0     0.0      0.0       4.3
+learned forest_v2         74.5     25.5     0.0      0.0       4.3
+
+density 0.8 trees/m^2, 200 held-out forests, range noise 0.0 m, dropout 0.0, fault None, speed limit 2.5 m/s
+pilot                 success%   crash%    out% timeout%  time (s)
+blind straight line        3.0     97.0     0.0      0.0       4.7
+classical gap pilot       25.0     60.0    15.0      0.0       7.5
+learned forest_v1         76.0     24.0     0.0      0.0       4.4
+learned forest_v2         53.5     46.5     0.0      0.0       4.5

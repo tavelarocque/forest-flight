@@ -1,0 +1,10 @@
+
+density 0.15 trees/m^2, 200 held-out forests, range noise 0.0 m, dropout 0.0, fault None, speed limit 3.5 m/s
+pilot                 success%   crash%    out% timeout%  time (s)
+classical gap pilot       93.5      6.5     0.0      0.0       3.3
+learned forest_v3_speed35    98.0      2.0     0.0      0.0       3.1
+
+density 0.3 trees/m^2, 200 held-out forests, range noise 0.0 m, dropout 0.0, fault None, speed limit 3.5 m/s
+pilot                 success%   crash%    out% timeout%  time (s)
+classical gap pilot       79.0     20.0     1.0      0.0       3.4
+learned forest_v3_speed35    98.0      2.0     0.0      0.0       3.1

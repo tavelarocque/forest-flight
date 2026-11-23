@@ -1,0 +1,104 @@
+"""Train a flight policy with PPO.
+
+Examples:
+    python scripts/train.py --density 0.0 0.2 --steps 3000000 --out runs/forest
+    python scripts/train.py --density 0.0 --steps 800000 --out runs/field
+    python scripts/train.py --density 0.2 --steps 1000000 --out runs/dense --init policies/forest_v1.zip
+
+Two numbers for --density mean a range: every episode draws its own density from it.
+Mixing empty fields with forests lets the policy learn to fly and to avoid at once.
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+import torch
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.env_util import make_vec_env
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+
+from forest_flight.env import ForestFlightEnv
+
+
+class Progress(BaseCallback):
+    """Print one line every `every` steps: reward, success rate, speed."""
+
+    def __init__(self, every: int):
+        super().__init__()
+        self.every, self._next, self._t0 = every, every, time.time()
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps >= self._next:
+            self._next += self.every
+            eps = list(self.model.ep_info_buffer)
+            succ = list(self.model.ep_success_buffer)
+            rew = sum(e["r"] for e in eps) / max(len(eps), 1)
+            length = sum(e["l"] for e in eps) / max(len(eps), 1)
+            rate = 100 * sum(succ) / max(len(succ), 1)
+            sps = self.num_timesteps / (time.time() - self._t0)
+            print(
+                f"{self.num_timesteps:>9,} steps  reward {rew:7.2f}  success {rate:5.1f}%  "
+                f"episode {length:5.0f} steps  {sps:6.0f} steps/s",
+                flush=True,
+            )
+        return True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--density", type=float, nargs="+", default=[0.0, 0.2],
+        help="trees per square metre: one value, or a low and high to sample between",
+    )
+    parser.add_argument("--steps", type=int, default=3_000_000)
+    parser.add_argument("--envs", type=int, default=8, help="parallel environments")
+    parser.add_argument("--out", type=Path, default=Path("runs/forest"))
+    parser.add_argument("--init", type=Path, default=None, help="continue from this policy")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--speed-limit", type=float, default=2.5, help="m/s")
+    parser.add_argument("--single-process", action="store_true")
+    args = parser.parse_args()
+
+    assert len(args.density) in (1, 2), "--density takes one value or a low and a high"
+    density = args.density[0] if len(args.density) == 1 else tuple(args.density)
+    torch.set_num_threads(1)
+    vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
+    venv = make_vec_env(
+        ForestFlightEnv,
+        n_envs=args.envs,
+        seed=args.seed,
+        env_kwargs={"density": density, "speed_limit": args.speed_limit},
+        vec_env_cls=vec_cls,
+    )
+
+    if args.init is not None:
+        model = PPO.load(args.init, env=venv, learning_rate=args.lr, seed=args.seed)
+    else:
+        model = PPO(
+            "MlpPolicy",
+            venv,
+            n_steps=8192 // args.envs,  # 8192 steps collected per update
+            batch_size=1024,
+            n_epochs=5,
+            gamma=0.99,
+            gae_lambda=0.95,
+            learning_rate=args.lr,
+            ent_coef=0.0,
+            policy_kwargs={"net_arch": [128, 128], "log_std_init": -1.0},
+            seed=args.seed,
+            device="cpu",
+        )
+
+    model.learn(total_timesteps=args.steps, callback=Progress(every=100_000))
+    args.out.mkdir(parents=True, exist_ok=True)
+    model.save(args.out / "policy")
+    print(f"saved {args.out / 'policy.zip'}")
+    venv.close()
+
+
+if __name__ == "__main__":
+    main()

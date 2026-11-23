@@ -1,0 +1,27 @@
+  100,000 steps  reward  -10.48  success   0.0%  episode   112 steps    1649 steps/s
+  200,000 steps  reward   -9.96  success   0.0%  episode   258 steps    1734 steps/s
+  300,000 steps  reward   -5.32  success  22.0%  episode   237 steps    1615 steps/s
+  400,000 steps  reward   -0.38  success  45.0%  episode   248 steps    1381 steps/s
+  500,000 steps  reward    8.94  success  86.0%  episode   233 steps    1251 steps/s
+  600,000 steps  reward    8.83  success  81.0%  episode   191 steps    1179 steps/s
+  700,000 steps  reward    8.91  success  85.0%  episode   173 steps    1127 steps/s
+  800,000 steps  reward   10.36  success  90.0%  episode   174 steps    1095 steps/s
+  900,000 steps  reward   11.67  success  94.0%  episode   171 steps    1089 steps/s
+1,000,000 steps  reward   12.02  success  95.0%  episode   172 steps    1125 steps/s
+1,100,000 steps  reward   12.10  success  95.0%  episode   168 steps    1156 steps/s
+1,200,000 steps  reward   11.77  success  94.0%  episode   153 steps    1185 steps/s
+1,300,000 steps  reward   12.84  success 100.0%  episode   163 steps    1212 steps/s
+1,400,000 steps  reward   12.92  success  98.0%  episode   157 steps    1235 steps/s
+1,500,000 steps  reward   11.46  success  93.0%  episode   145 steps    1251 steps/s
+1,600,000 steps  reward   12.11  success  96.0%  episode   155 steps    1270 steps/s
+1,700,000 steps  reward   13.13  success  99.0%  episode   152 steps    1287 steps/s
+1,800,000 steps  reward   12.44  success  97.0%  episode   145 steps    1299 steps/s
+1,900,000 steps  reward   12.64  success  97.0%  episode   152 steps    1283 steps/s
+2,000,000 steps  reward   12.88  success  97.0%  episode   146 steps    1257 steps/s
+2,100,000 steps  reward   13.09  success  99.0%  episode   146 steps    1232 steps/s
+2,200,000 steps  reward   13.46  success  99.0%  episode   151 steps    1233 steps/s
+2,300,000 steps  reward   13.68  success 100.0%  episode   149 steps    1247 steps/s
+2,400,000 steps  reward   12.43  success  95.0%  episode   141 steps    1261 steps/s
+2,500,000 steps  reward   13.00  success  97.0%  episode   146 steps    1274 steps/s
+2,600,000 steps  reward   13.86  success 100.0%  episode   152 steps    1287 steps/s
+saved runs/speed35/policy.zip
