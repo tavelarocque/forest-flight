@@ -70,6 +70,7 @@ def main() -> None:
     assert len(args.density) in (1, 2), "--density takes one value or a low and a high"
     density = args.density[0] if len(args.density) == 1 else tuple(args.density)
     torch.set_num_threads(1)
+    print(f"sensor fault in training: {args.fault}", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
     venv = make_vec_env(
         ForestFlightEnv,

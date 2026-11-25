@@ -63,7 +63,7 @@ def name(seed: int, k: int) -> str:
     return f"run_{seed}_ck_{k}"
 
 
-def train_run(seed: int, args, policies: Path, runs: Path) -> None:
+def train_run(seed: int, args, policies: Path, runs: Path, extra: tuple[str, ...] = ()) -> None:
     if all((policies / f"{name(seed, k)}.zip").exists() for k in range(1, args.snapshots + 1)):
         print(f"run {seed}: already trained, skipping", flush=True)
         return
@@ -78,7 +78,7 @@ def train_run(seed: int, args, policies: Path, runs: Path) -> None:
     with log.open("w") as out:
         subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "train.py"), "--density", "0.0", "0.2", "--steps", str(args.steps),
-             "--envs", str(args.envs), "--seed", str(seed), "--out", str(work), "--checkpoint-every", str(every)],
+             "--envs", str(args.envs), "--seed", str(seed), "--out", str(work), "--checkpoint-every", str(every), *extra],
             check=True, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT,
         )
     policies.mkdir(parents=True, exist_ok=True)

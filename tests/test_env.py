@@ -277,3 +277,47 @@ def test_blocked_right_is_the_mirror_of_blocked_left():
     right.step(np.zeros(4))
     ranges = right.sense()
     assert np.all(ranges[right._blocked] == 0.2) and np.all(ranges[~right._blocked] > 0.2)
+
+
+def test_both_edges_can_be_blocked_at_once():
+    env = ForestFlightEnv(density=0.0, fault="blocked_both5")
+    env.reset(options={"forest_seed": 1})
+    angles = np.asarray(env.params.beam_angles)
+    assert sorted(angles[np.flatnonzero(env._blocked[: len(angles)])]) == [-60, -54, -48, -42, -36, 36, 42, 48, 54, 60]
+    env.step(np.zeros(4))
+    assert np.all(env.sense()[env._blocked] == 0.2)
+
+
+def test_training_family_of_blocked_beams_is_one_edge_block_on_about_half_the_flights():
+    env = ForestFlightEnv(density=0.0, fault="blocked_edge")
+    angles = np.asarray(env.params.beam_angles)
+    fan = sorted(a for a in angles if abs(a) <= 60)
+    widths, sides, readings, faulty = set(), set(), [], 0
+    for seed in range(300):
+        env.reset(options={"forest_seed": seed})
+        assert not env._dead.any() and not env._frozen.any()
+        blocked = sorted(angles[np.flatnonzero(env._blocked[: len(angles)])])
+        if not blocked:
+            continue
+        faulty += 1
+        assert blocked == fan[: len(blocked)] or blocked == fan[-len(blocked):]  # one unbroken block at an edge
+        widths.add(len(blocked))
+        sides.add("right" if blocked[0] == fan[0] else "left")
+        readings.append(env._blocked_reading)
+        env.step(np.zeros(4))
+        first = env.sense()[env._blocked]
+        env.step(np.zeros(4))
+        assert np.all(first == env._blocked_reading) and np.array_equal(first, env.sense()[env._blocked])
+    assert 120 <= faulty <= 180
+    assert widths == {3, 4, 5, 6, 7} and sides == {"left", "right"}
+    assert 0.1 <= min(readings) < 0.13 and 0.27 < max(readings) <= 0.3
+    env.reset(options={"forest_seed": 7})
+    again = (env._blocked.copy(), env._blocked_reading)
+    env.reset(options={"forest_seed": 7})
+    assert np.array_equal(again[0], env._blocked) and again[1] == env._blocked_reading  # fixed per forest
+
+
+def test_other_faults_keep_the_standard_blocked_reading():
+    env = ForestFlightEnv(density=0.0, fault="blocked_left5")
+    env.reset(options={"forest_seed": 3})
+    assert env._blocked_reading == 0.2

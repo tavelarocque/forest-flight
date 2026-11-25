@@ -81,6 +81,9 @@ def test_pick_staged_checks_first_and_optimises_second():
     assert pick_staged([99, 10, 50], [[0, 60, 40], [100, 70, 100]], bar=90) == 1
     assert pick_staged([10, 99], [[60, 60], [70, 80]], bar=90) == 1  # equal worst check, primary decides
     assert pick_staged(primary, [left, right], bar=0) == pick_best(primary)  # a check that always passes changes nothing
+    # the other fallback: when nothing passes, ignore the checks and keep the best primary score
+    assert pick_staged([99, 10, 50], [[0, 60, 40], [100, 70, 100]], bar=90, fallback="primary") == 0
+    assert pick_staged(primary, [left, right], bar=90, fallback="primary") == 2  # something passes, so no fallback
 
 
 def test_stop_early_waits_for_patience_readiness_and_the_earliest_point():

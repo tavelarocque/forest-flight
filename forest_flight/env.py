@@ -32,7 +32,7 @@ Y_LIMIT = 4.5  # m, flight volume half-width
 Z_LIMITS = (0.1, 2.6)  # m, floor and ceiling (trees are 3 m, so no flying over them)
 
 FAULTS = (None, "centre5", "left_half", "right_half", "random5", "random", "frozen_centre5", "blocked_left5",
-          "blocked_right5")
+          "blocked_right5", "blocked_both5", "blocked_edge")
 FROZEN_ONSET = 1.0  # s into the flight at which a "frozen" fault begins
 BLOCKED_READING = 0.2  # m reported by a "blocked" beam, whatever is really there
 
@@ -80,6 +80,11 @@ class ForestFlightEnv(gym.Env):
                               repeating whatever they read at that moment
             "blocked_left5"   the five leftmost fan beams always read 0.2 m
             "blocked_right5"  the five rightmost fan beams always read 0.2 m (the mirror)
+            "blocked_both5"   both of those at once
+          And one family of blocked beams for training:
+            "blocked_edge"    with probability fault_prob the flight has 3 to 7 beams at the
+                              left or the right edge of the fan stuck on one reading
+                              between 0.1 and 0.3 m
         """
         super().__init__()
         self.params = params
@@ -96,6 +101,7 @@ class ForestFlightEnv(gym.Env):
         self.fault_prob = fault_prob
         self._dead = np.zeros(params.n_ranges, dtype=bool)
         self._blocked = np.zeros(params.n_ranges, dtype=bool)
+        self._blocked_reading = BLOCKED_READING
         self._frozen = np.zeros(params.n_ranges, dtype=bool)
         self._frozen_values: np.ndarray | None = None
         self._frozen_onset = int(round(FROZEN_ONSET * control_hz))
@@ -277,7 +283,7 @@ class ForestFlightEnv(gym.Env):
         if self._dead.any():
             ranges = np.where(self._dead, self.params.beam_range, ranges)
         if self._blocked.any():
-            ranges = np.where(self._blocked, BLOCKED_READING, ranges)
+            ranges = np.where(self._blocked, self._blocked_reading, ranges)
         if self._frozen.any() and self._steps >= self._frozen_onset:
             if self._frozen_values is None:
                 self._frozen_values = ranges[self._frozen].copy()
@@ -291,6 +297,7 @@ class ForestFlightEnv(gym.Env):
         fan = np.flatnonzero(np.abs(angles) <= 60.0)
         centre = np.flatnonzero(np.abs(angles) <= 12.0)
         self._blocked = np.zeros(self.params.n_ranges, dtype=bool)
+        self._blocked_reading = BLOCKED_READING
         self._frozen = np.zeros(self.params.n_ranges, dtype=bool)
         if self.fault == "frozen_centre5":
             self._frozen[centre] = True
@@ -298,6 +305,16 @@ class ForestFlightEnv(gym.Env):
             self._blocked[fan[np.argsort(angles[fan])[-5:]]] = True  # positive angles are left
         elif self.fault == "blocked_right5":
             self._blocked[fan[np.argsort(angles[fan])[:5]]] = True
+        elif self.fault == "blocked_both5":
+            ordered = fan[np.argsort(angles[fan])]
+            self._blocked[ordered[:5]] = True
+            self._blocked[ordered[-5:]] = True
+        elif self.fault == "blocked_edge":
+            if rng.random() < self.fault_prob:
+                ordered = fan[np.argsort(angles[fan])]
+                width = int(rng.integers(3, 8))
+                self._blocked[ordered[-width:] if rng.random() < 0.5 else ordered[:width]] = True
+                self._blocked_reading = float(rng.uniform(0.1, 0.3))
         elif self.fault == "random":
             if rng.random() < self.fault_prob:
                 count = int(rng.integers(2, 11))

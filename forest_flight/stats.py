@@ -127,20 +127,24 @@ def mean_rank(tables) -> np.ndarray:
     return ranks.mean(axis=0)
 
 
-def pick_staged(primary, gates, bar: float, tiebreak=None) -> int:
+def pick_staged(primary, gates, bar: float, tiebreak=None, fallback: str = "gates") -> int:
     """Two-stage choice: pass every check first, then be the best among those that pass.
 
     gates holds one list of scores per check. An item passes when each of its gate scores
     is at least bar. Among the items that pass, the highest primary score wins. If nothing
-    passes, the item whose worst gate score is highest is kept, and the primary score only
-    breaks ties. Remaining ties are broken as in pick_best.
+    passes, fallback decides: "gates" keeps the item whose worst gate score is highest,
+    with the primary score only breaking ties, and "primary" ignores the checks and keeps
+    the best primary score. Remaining ties are broken as in pick_best.
     """
+    assert fallback in ("gates", "primary")
     primary = np.asarray(primary, dtype=float)
     worst = np.atleast_2d(np.asarray(gates, dtype=float)).min(axis=0)
     tiebreak = np.zeros(len(primary)) if tiebreak is None else np.asarray(tiebreak, dtype=float)
     passed = worst >= bar
     if passed.any():
         return int(max(range(len(primary)), key=lambda i: (passed[i], primary[i], tiebreak[i], -i)))
+    if fallback == "primary":
+        return pick_best(primary, tiebreak)
     return int(max(range(len(primary)), key=lambda i: (worst[i], primary[i], tiebreak[i], -i)))
 
 
