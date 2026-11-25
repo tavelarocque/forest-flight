@@ -5,3 +5,8 @@ __pycache__/
 runs/
 demo.png
 compare.png
+.DS_Store
+# 300 training snapshots, about 170 MB. scripts/checkpoints.py and scripts/staged.py rebuild them.
+# Every per-forest outcome they produced is in results/, and their training logs are kept.
+policies/checkpoints/*.zip
+policies/staged/*.zip

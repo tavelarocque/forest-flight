@@ -183,3 +183,97 @@ def test_random_fault_is_fixed_per_forest_and_varies_between_forests():
     assert np.array_equal(first, env._dead) and first.sum() == 5
     env.reset(options={"forest_seed": 12})
     assert not np.array_equal(first, env._dead)
+
+
+def test_training_fault_family_is_blocks_or_scattered_beams_on_about_half_the_flights():
+    env = ForestFlightEnv(density=0.0, fault="random")
+    angles = np.asarray(env.params.beam_angles)
+    fan = np.abs(angles[: env.params.n_beams]) <= 60
+    counts, blocks = [], 0
+    for seed in range(400):
+        env.reset(options={"forest_seed": seed})
+        dead = env._dead
+        assert not dead[: env.params.n_beams][~fan].any() and not dead[env.params.n_beams :].any()
+        counts.append(int(dead.sum()))
+        if dead.any():
+            order = np.argsort(angles[: env.params.n_beams])
+            idx = np.flatnonzero(dead[: env.params.n_beams][order])
+            blocks += int(idx[-1] - idx[0] + 1 == len(idx))
+    counts = np.array(counts)
+    faulted = counts[counts > 0]
+    assert 0.4 < len(faulted) / len(counts) < 0.6
+    assert faulted.min() >= 2 and faulted.max() <= 10
+    assert 0.4 < blocks / len(faulted) < 0.75  # half are blocks, and a few scattered draws happen to be contiguous
+    env.reset(options={"forest_seed": 7})
+    first = env._dead.copy()
+    env.reset(options={"forest_seed": 7})
+    assert np.array_equal(first, env._dead)  # one forest seed is still one exact episode
+
+
+def test_training_faults_can_be_switched_off_by_probability():
+    env = ForestFlightEnv(density=0.0, fault="random", fault_prob=0.0)
+    for seed in range(30):
+        env.reset(options={"forest_seed": seed})
+        assert not env._dead.any()
+
+
+def test_blocked_beams_report_a_close_obstacle_that_is_not_there():
+    env = ForestFlightEnv(density=0.0, fault="blocked_left5")
+    env.reset(options={"forest_seed": 1})
+    left5 = np.zeros(env.params.n_ranges, dtype=bool)
+    left5[[env.params.beam_angles.index(a) for a in (36, 42, 48, 54, 60)]] = True
+    assert np.array_equal(env._blocked, left5)
+    for _ in range(5):
+        env.step(np.zeros(4))
+        ranges = env.sense()
+        assert np.all(ranges[left5] == 0.2)
+        assert np.all(ranges[~left5] > 0.2)
+
+
+def test_frozen_beams_work_for_a_second_and_then_repeat_themselves():
+    env = ForestFlightEnv(density=0.4, fault="frozen_centre5")
+    clean = ForestFlightEnv(density=0.4)
+    env.reset(options={"forest_seed": 5})
+    clean.reset(options={"forest_seed": 5})
+    centre = np.zeros(env.params.n_ranges, dtype=bool)
+    centre[[env.params.beam_angles.index(a) for a in (-12, -6, 0, 6, 12)]] = True
+    held = None
+    for step in range(1, 90):
+        action = np.array([0.0, 0.0, 0.05 if step <= 10 else 0.0, 0.0])  # tip forward and drift, so the view changes
+        obs, _, done_a, _, _ = env.step(action)
+        clean_obs, _, done_b, _, _ = clean.step(action)
+        if done_a or done_b:
+            break
+        if step < 50:
+            assert np.array_equal(obs, clean_obs)  # no fault yet
+        else:
+            now = env.sense()[centre]
+            held = now if held is None else held
+            assert np.array_equal(now, held)
+    assert held is not None
+    assert not np.array_equal(env.sim.ranges[centre], held)  # the world moved on, the beams did not
+
+
+def test_right_half_fault_is_the_mirror_of_left_half():
+    left, right = ForestFlightEnv(density=0.0, fault="left_half"), ForestFlightEnv(density=0.0, fault="right_half")
+    left.reset(options={"forest_seed": 1})
+    right.reset(options={"forest_seed": 1})
+    angles = np.asarray(left.params.beam_angles)
+    dead_left = sorted(angles[np.flatnonzero(left._dead[: len(angles)])])
+    dead_right = sorted(-angles[np.flatnonzero(right._dead[: len(angles)])])
+    assert len(dead_left) == 10 and dead_left == dead_right
+    assert not (left._dead & right._dead).any()
+
+
+def test_blocked_right_is_the_mirror_of_blocked_left():
+    left, right = ForestFlightEnv(density=0.0, fault="blocked_left5"), ForestFlightEnv(density=0.0, fault="blocked_right5")
+    left.reset(options={"forest_seed": 1})
+    right.reset(options={"forest_seed": 1})
+    angles = np.asarray(left.params.beam_angles)
+    blocked_left = sorted(angles[np.flatnonzero(left._blocked[: len(angles)])])
+    blocked_right = sorted(-angles[np.flatnonzero(right._blocked[: len(angles)])])
+    assert blocked_left == [36, 42, 48, 54, 60] and blocked_left == blocked_right
+    assert not right._dead.any() and not right._frozen.any()
+    right.step(np.zeros(4))
+    ranges = right.sense()
+    assert np.all(ranges[right._blocked] == 0.2) and np.all(ranges[~right._blocked] > 0.2)

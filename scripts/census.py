@@ -47,12 +47,13 @@ CLASSICAL = "classical"
 
 
 # ------------------------------------------------------------------------- training
-def train_seed(seed: int, steps: int, envs: int) -> None:
-    target = POLICIES / f"seed_{seed}.zip"
+def train_seed(seed: int, steps: int, envs: int, policies: Path | None = None, run: str = "census") -> None:
+    policies = policies or POLICIES
+    target = policies / f"seed_{seed}.zip"
     if target.exists():
         print(f"seed {seed}: already trained, skipping", flush=True)
         return
-    work = ROOT / "runs" / "census" / f"seed_{seed}"
+    work = ROOT / "runs" / run / f"seed_{seed}"
     work.mkdir(parents=True, exist_ok=True)
     log = work / "train.log"
     print(f"seed {seed}: training {steps:,} steps (log: {log.relative_to(ROOT)})", flush=True)
@@ -63,9 +64,9 @@ def train_seed(seed: int, steps: int, envs: int) -> None:
              "--steps", str(steps), "--envs", str(envs), "--seed", str(seed), "--out", str(work)],
             check=True, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT,
         )
-    POLICIES.mkdir(parents=True, exist_ok=True)
+    policies.mkdir(parents=True, exist_ok=True)
     shutil.copy(work / "policy.zip", target)
-    shutil.copy(log, POLICIES / f"seed_{seed}.train.log")
+    shutil.copy(log, policies / f"seed_{seed}.train.log")
     progress = [line.strip() for line in log.read_text().splitlines() if "success" in line]
     last = progress[-1] if progress else "(run too short for a progress line)"
     print(f"seed {seed}: done in {(time.time() - start) / 60:.1f} min. Last log line: {last}", flush=True)

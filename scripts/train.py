@@ -16,7 +16,7 @@ from pathlib import Path
 
 import torch
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
@@ -60,7 +60,11 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--speed-limit", type=float, default=2.5, help="m/s")
+    parser.add_argument("--fault", default=None,
+                        help='sensor fault during training, e.g. "random" for a new random fault on half the flights')
     parser.add_argument("--single-process", action="store_true")
+    parser.add_argument("--checkpoint-every", type=int, default=0,
+                        help="also save a snapshot of the policy every this many steps, under <out>/checkpoints")
     args = parser.parse_args()
 
     assert len(args.density) in (1, 2), "--density takes one value or a low and a high"
@@ -71,7 +75,7 @@ def main() -> None:
         ForestFlightEnv,
         n_envs=args.envs,
         seed=args.seed,
-        env_kwargs={"density": density, "speed_limit": args.speed_limit},
+        env_kwargs={"density": density, "speed_limit": args.speed_limit, "fault": args.fault},
         vec_env_cls=vec_cls,
     )
 
@@ -93,7 +97,13 @@ def main() -> None:
             device="cpu",
         )
 
-    model.learn(total_timesteps=args.steps, callback=Progress(every=100_000))
+    callbacks = [Progress(every=100_000)]
+    if args.checkpoint_every > 0:
+        assert args.checkpoint_every % args.envs == 0, "--checkpoint-every must be a multiple of --envs"
+        # The callback counts calls, and each call advances every environment by one step.
+        callbacks.append(CheckpointCallback(save_freq=args.checkpoint_every // args.envs,
+                                            save_path=str(args.out / "checkpoints"), name_prefix="ckpt"))
+    model.learn(total_timesteps=args.steps, callback=callbacks)
     args.out.mkdir(parents=True, exist_ok=True)
     model.save(args.out / "policy")
     print(f"saved {args.out / 'policy.zip'}")

@@ -31,7 +31,10 @@ SUCCESS_RADIUS = 0.4  # m
 Y_LIMIT = 4.5  # m, flight volume half-width
 Z_LIMITS = (0.1, 2.6)  # m, floor and ceiling (trees are 3 m, so no flying over them)
 
-FAULTS = (None, "centre5", "left_half", "random5")
+FAULTS = (None, "centre5", "left_half", "right_half", "random5", "random", "frozen_centre5", "blocked_left5",
+          "blocked_right5")
+FROZEN_ONSET = 1.0  # s into the flight at which a "frozen" fault begins
+BLOCKED_READING = 0.2  # m reported by a "blocked" beam, whatever is really there
 
 R_PROGRESS = 1.0  # per metre of distance closed
 R_SUCCESS = 5.0
@@ -57,6 +60,7 @@ class ForestFlightEnv(gym.Env):
         range_noise: float = 0.0,
         range_dropout: float = 0.0,
         fault: str | None = None,
+        fault_prob: float = 0.5,
         params: QuadParams = QuadParams(),
     ):
         """density: trees per square metre (0 is an empty field). A (low, high) pair
@@ -67,7 +71,15 @@ class ForestFlightEnv(gym.Env):
         fault: beams that are dead for the whole flight and read "nothing there":
             "centre5"   the five beams nearest the nose (within 12 degrees)
             "left_half" every fan beam to the left of the nose
+            "right_half" every fan beam right of centre dead (the mirror of "left_half")
             "random5"   five fan beams chosen at random each flight
+            "random"    for training: with probability fault_prob the flight has 2 to 10
+                        dead fan beams, either one contiguous block or scattered
+          Two faults of a different kind, used only for testing:
+            "frozen_centre5"  the five centre beams work for the first second, then keep
+                              repeating whatever they read at that moment
+            "blocked_left5"   the five leftmost fan beams always read 0.2 m
+            "blocked_right5"  the five rightmost fan beams always read 0.2 m (the mirror)
         """
         super().__init__()
         self.params = params
@@ -81,7 +93,12 @@ class ForestFlightEnv(gym.Env):
         self.range_dropout = range_dropout
         assert fault in FAULTS, f"unknown fault {fault!r}"
         self.fault = fault
+        self.fault_prob = fault_prob
         self._dead = np.zeros(params.n_ranges, dtype=bool)
+        self._blocked = np.zeros(params.n_ranges, dtype=bool)
+        self._frozen = np.zeros(params.n_ranges, dtype=bool)
+        self._frozen_values: np.ndarray | None = None
+        self._frozen_onset = int(round(FROZEN_ONSET * control_hz))
         self.substeps = int(round(1.0 / (control_hz * params.timestep)))
         self.max_steps = int(max_seconds * control_hz)
         self._rate_ctrl = RateController(params)
@@ -116,6 +133,7 @@ class ForestFlightEnv(gym.Env):
         yaw = rng.uniform(-0.5, 0.5)
         self.density = float(rng.uniform(*self.density_range))
         self._dead = self._choose_dead_beams(rng)
+        self._frozen_values = None
 
         built = (self.forest_seed, self.density)
         if self.sim is not None and self._built == built:
@@ -258,16 +276,43 @@ class ForestFlightEnv(gym.Env):
         ranges = np.clip(ranges, 0.0, self.params.beam_range)
         if self._dead.any():
             ranges = np.where(self._dead, self.params.beam_range, ranges)
+        if self._blocked.any():
+            ranges = np.where(self._blocked, BLOCKED_READING, ranges)
+        if self._frozen.any() and self._steps >= self._frozen_onset:
+            if self._frozen_values is None:
+                self._frozen_values = ranges[self._frozen].copy()
+            ranges = ranges.copy()
+            ranges[self._frozen] = self._frozen_values
         return ranges
 
     def _choose_dead_beams(self, rng: np.random.Generator) -> np.ndarray:
         angles = np.asarray(self.params.beam_angles)
         dead = np.zeros(self.params.n_ranges, dtype=bool)
         fan = np.flatnonzero(np.abs(angles) <= 60.0)
+        centre = np.flatnonzero(np.abs(angles) <= 12.0)
+        self._blocked = np.zeros(self.params.n_ranges, dtype=bool)
+        self._frozen = np.zeros(self.params.n_ranges, dtype=bool)
+        if self.fault == "frozen_centre5":
+            self._frozen[centre] = True
+        elif self.fault == "blocked_left5":
+            self._blocked[fan[np.argsort(angles[fan])[-5:]]] = True  # positive angles are left
+        elif self.fault == "blocked_right5":
+            self._blocked[fan[np.argsort(angles[fan])[:5]]] = True
+        elif self.fault == "random":
+            if rng.random() < self.fault_prob:
+                count = int(rng.integers(2, 11))
+                if rng.random() < 0.5:  # one contiguous block, anywhere across the fan
+                    ordered = fan[np.argsort(angles[fan])]
+                    first = int(rng.integers(0, len(ordered) - count + 1))
+                    dead[ordered[first : first + count]] = True
+                else:  # scattered
+                    dead[rng.choice(fan, size=count, replace=False)] = True
         if self.fault == "centre5":
             dead[np.flatnonzero(np.abs(angles) <= 12.0)] = True
         elif self.fault == "left_half":
             dead[np.flatnonzero((angles > 0.0) & (angles <= 60.0))] = True
+        elif self.fault == "right_half":
+            dead[np.flatnonzero((angles < 0.0) & (angles >= -60.0))] = True
         elif self.fault == "random5":
             dead[rng.choice(fan, size=5, replace=False)] = True
         return dead
