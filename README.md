@@ -105,6 +105,325 @@ What they show:
 - The classical pilot was frozen at settings chosen for sparse forest. Its fixed safety
   margin is what makes it stall in dense forest, and that was deliberately left unfixed.
 
+## Ten seeds
+
+The same recipe trained ten times (seeds 0 to 9), each policy flown on the same 200
+held-out forests per condition. Hypotheses were written first in `docs/prereg_m5.md`.
+Full tables are in `results/census/summary.md` and the walkthrough is `docs/m5_census.pdf`.
+
+| Condition | Lowest seed | Median | Highest seed | Range | Classical pilot | Seeds above classical |
+| --- | --- | --- | --- | --- | --- | --- |
+| Density 0.15 (in training range) | 98.0% | 99.0% | 100.0% | 2.0 | 97.0% | 10 of 10 |
+| Density 0.30 | 95.5% | 97.2% | 99.0% | 3.5 | 91.0% | 10 of 10 |
+| Density 0.50 | 77.5% | 92.8% | 97.5% | 20.0 | 66.5% | 10 of 10 |
+| Density 0.80 | 38.5% | 68.5% | 89.5% | 51.0 | 25.0% | 10 of 10 |
+| Left half of fan dead | 71.0% | 81.5% | 97.5% | 26.5 | 86.0% | 4 of 10 |
+| Centre 5 beams dead | 71.0% | 79.0% | 91.5% | 20.5 | 80.0% | 4 of 10 |
+
+- Inside the training conditions the ten policies are interchangeable. Outside them the
+  spread grows steadily, to 51 points at four times the training density.
+- Every seed beats the classical pilot in dense forest. That claim no longer depends on
+  which seed was drawn.
+- The apparent advantage with dead sensors in the stress tests above was two favourable
+  seeds. Across ten, the learned policies are level with the classical pilot.
+- Robustness to dense forest and robustness to a dead sensor are unrelated across seeds.
+- Five of six pre-registered hypotheses held. The one that failed: success just outside
+  the training range (density 0.30) did rank the seeds at 0.80, with a rank correlation
+  of +0.83 on ten points. That is a lead, not a result.
+
+## Flight code in C++
+
+`cpp/` holds C++20 ports of the classical pilot, both controllers and the policy
+network's inference, with no dependencies beyond the standard library. The Python
+simulator loads the compiled library and flies it, so the same forest can be flown by
+either implementation and compared step by step (software-in-the-loop).
+
+```bash
+cmake -S cpp -B cpp/build && cmake --build cpp/build
+pytest tests/test_native.py                  # C++ against the Python reference
+python scripts/planted_bugs.py               # break the C++ eight ways, check the tests notice
+./cpp/build/ff_bench cpp/weights/forest_v1.bin
+```
+
+- Controllers agree with the Python reference to 2e-16 N. The classical pilot flies 40
+  complete flights with the same outcome and paths within 3e-14 m. The policy's flights
+  agree to 2.5e-7 m, the limit of 32-bit arithmetic.
+- All eight planted bugs are caught. The first run caught seven: an angle-wrap bug
+  survived because no flight in the project ever turns around. A test that plans from
+  every heading toward goals in every direction closed the gap.
+- Per control step on an Apple silicon laptop: planning 2.1 microseconds, policy
+  inference 16 microseconds, both under 1% of their time budget. These are desktop
+  figures. Nothing has run on a microcontroller.
+
+## Run-time assurance
+
+Two ways of making the ten census policies trustworthy at run time, with no retraining.
+Neither improved on a typical single policy. Hypotheses are in `docs/prereg_m7.md`, tables
+in `results/assurance/`, and the walkthrough is `docs/m7_assurance.pdf`.
+
+**A safety monitor that brakes.** It watches the range beams, takes control when the
+vehicle could no longer stop before an obstacle on its path, brakes to a near stop and
+hands control back. Tuned on training forests with three policies, it lowered success in
+all six settings tried (best case 91.3% to 85.7% at density 0.50). In one cell examined
+flight by flight it rescued 4 flights and broke 18. It was dropped before the held-out
+test, as the acceptance rule written in advance required.
+
+**Flying all ten policies as one.** 200 fresh forests per condition (seeds from
+2,000,000), each policy also flown alone on the same forests.
+
+| Condition | Worst member | Median member | Best member | Actions averaged | Most central action |
+| --- | --- | --- | --- | --- | --- |
+| Density 0.15 (in training range) | 98.0% | 100.0% | 100.0% | 97.5% | 99.5% |
+| Density 0.30 | 97.0% | 98.0% | 99.5% | 97.5% | 97.5% |
+| Density 0.50 | 71.0% | 91.8% | 98.5% | 90.5% | 94.5% |
+| Density 0.80 | 36.0% | 70.2% | 88.0% | 64.5% | 70.5% |
+| Left half of fan dead | 70.0% | 84.2% | 98.5% | 85.0% | 89.0% |
+| Centre 5 beams dead | 72.5% | 79.2% | 90.0% | 78.0% | 76.0% |
+
+- An ensemble performs like a typical member. It removes the risk of drawing the worst
+  policy and does not approach the best.
+- Averaging actions was below the median member in five of six conditions, and inside the
+  training range it was worse than every one of its members.
+- At density 0.80 a majority of members succeed alone on 92.5% of forests, and the
+  averaged ensemble succeeds on 64.5%. A flight is a chain of decisions, so combining
+  actions step by step does not combine outcomes.
+- Disagreement between members, averaged over a flight, appeared to predict failure
+  (AUC 0.94 at density 0.80). A follow-up check showed that this was an artefact: failed
+  flights were being scored partly on the crash itself. Using only the first second of
+  each flight the figure is 0.48, a coin flip. The check is exploratory and is in
+  `results/assurance/posthoc.md`.
+- One of six pre-registered predictions held cleanly.
+- The ranking of the ten policies at density 0.80 repeated on these fresh forests (rank
+  correlation +0.92 with the census), so the spread belongs to the policies and not to the
+  forests drawn.
+
+```bash
+python scripts/assurance.py --tune       # the brake monitor on training forests
+python scripts/assurance.py              # the ensembles on fresh held-out forests
+python scripts/assurance_posthoc.py      # the follow-up check on disagreement
+```
+
+## Selecting a policy with a cheap test
+
+Ten new policies (seeds 10 to 19) were each flown on 200 selection forests just outside
+the training range and on 200 separate test forests far outside it. The rule, fixed in
+`docs/prereg_m8.md` before any of them was trained: keep the policy with the highest
+selection score at density 0.50. Tables are in `results/selection/summary.md` and the
+walkthrough is `docs/m8_selection.pdf`.
+
+| Policy | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Selection score at 0.50 | 89.0 | 95.5 | 92.0 | 84.5 | 94.5 | 92.0 | 85.0 | 79.0 | 96.0 | 87.5 |
+| Test at 0.80 | 76.5 | 80.5 | 77.0 | 81.5 | 84.5 | 58.5 | 58.5 | 52.0 | 83.5 | 68.0 |
+| Test, centre 5 beams dead | 84.5 | 76.0 | 90.0 | 87.5 | 78.0 | 88.0 | 85.5 | 88.0 | 75.5 | 85.5 |
+
+- By the bar set in advance the method is **not supported**. Three predictions had to
+  hold. Two did. The third required the pick to beat the median by 8 points at density
+  0.80, and it beat it by 6.8.
+- The pick, policy 18, was second best of ten at density 0.80: 83.5% against a best of
+  84.5% and an average of 72.0%. The three policies ranked highest by the selection test
+  beat the other seven by 15.4 points.
+- The selection score and the dense-forest score have a rank correlation of +0.62 across
+  the ten. With ten policies the plausible range for that figure runs from about zero to
+  one.
+- The 8 point bar was badly designed: in this batch the best policy was only 7.7 points
+  above the median, so no pick could have cleared it. The verdict is left as written.
+- A test inside the training range cannot select: five policies scored 100% there and
+  averaged below the median in dense forest.
+- Selecting for dense forest does not select for sensor faults. The picked policy was the
+  worst of the ten with the centre beams dead.
+- Six of seven pre-registered predictions held.
+
+```bash
+python scripts/selection.py              # train ten new seeds, fly them, score the rule
+python scripts/selection.py --analyze    # rebuild the summary from saved results
+```
+
+## Changing the training
+
+Two changes to training, each tested on its own on 200 fresh forests per condition.
+Hypotheses are in `docs/prereg_m9.md`, tables in `results/retrain/`, and the walkthrough
+is `docs/m9_retrain.pdf`. Seven of twelve pre-registered predictions held.
+
+**Training on sensor faults.** Ten new policies trained with 2 to 10 dead range beams on
+half of their flights, against the twenty baseline policies.
+
+| Condition | Baseline, 20 policies | Trained on faults, 10 policies | Classical pilot |
+| --- | --- | --- | --- |
+| Left half of fan dead | 87.1% | 85.5% | 87.5% |
+| Centre 5 beams dead | 79.8% | 81.7% | 81.5% |
+| Centre 5 beams frozen after 1 s | 82.9% | 82.2% | 85.5% |
+| Left 5 beams blocked | 66.8% | 35.5% | 0.0% |
+| Clean, density 0.50 | 91.5% | 86.0% | 61.0% |
+| Clean, density 0.80 | 70.3% | 64.0% | 20.0% |
+
+- Fault training bought no fault tolerance, including on the exact fault mix used in
+  training (89.7% against 88.9% in a follow-up check). The prediction was 96%.
+- The likely reason: a dead beam reads the same as open air and the policy has no memory,
+  so nothing it observes separates a faulty flight from a normal one. The test that would
+  confirm this, making the fault visible to the policy, has not been run.
+- It cost about 5 points in clean forest at density 0.50 and made the blocked-beam fault
+  much worse.
+- Under dead or frozen beams, neither learned group beat the hand-written pilot.
+
+**Training for longer.** The ten policies of the selection test, trained on to two and
+three times their original length. Success at density 0.80:
+
+| Policy | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | Mean | Spread (sd) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Original | 77.0 | 81.0 | 83.0 | 77.0 | 77.5 | 62.5 | 60.5 | 54.5 | 84.0 | 63.0 | 72.0 | 10.7 |
+| Twice | 43.5 | 77.0 | 73.0 | 58.5 | 66.0 | 53.0 | 70.0 | 70.5 | 46.5 | 34.5 | 59.2 | 14.4 |
+| Three times | 70.5 | 50.0 | 73.5 | 57.0 | 83.0 | 73.5 | 84.5 | 67.5 | 86.0 | 84.0 | 73.0 | 12.2 |
+
+- More training did not close the spread or move the mean.
+- Single policies moved a great deal: seven of ten changed by more than twice the
+  measurement noise, and the ranking at the original length says almost nothing about the
+  ranking at three times (rank correlation +0.08). Success inside the training range
+  stayed at 98% or above throughout, with one snapshot at 94.5%.
+- So a policy's skill outside the training range is not a fixed trait of its seed. It
+  drifts for as long as training continues, and stopping takes a snapshot of that drift.
+- A lead, not yet a claim: each time a policy was trained on, its score at density 0.50
+  and at 0.80 moved together (correlation +0.90 over twenty steps). In this run those two
+  sets of forests share their layouts, so it needs its own test.
+
+One thing found while checking the training code: neighbouring seeds share three quarters
+of their training forests. The runs differ in starting weights, exploration noise and one
+stream of forests. This holds for the earlier milestones too.
+
+```bash
+python scripts/retrain.py              # train both arms, fly everything, score
+python scripts/retrain_posthoc.py      # the follow-up checks
+```
+
+## Choosing the snapshot
+
+The first fix that worked. Ten independent training runs of twice the usual length, each
+saving ten snapshots. Every snapshot flew 200 validation forests just outside the
+training range (density 0.50) and 200 separate test forests far outside it (density
+0.80). The rule, fixed in `docs/prereg_m10.md` before training: within each run, keep
+the snapshot with the best validation score. Tables are in `results/checkpoints/` and
+the walkthrough is `docs/m10_checkpoints.pdf`.
+
+| Success at density 0.80, mean of ten runs | |
+| --- | --- |
+| An average snapshot | 65.5% |
+| The last snapshot, as in every earlier milestone | 71.5% |
+| The snapshot with the best validation score | 82.8% |
+| The best snapshot possible, chosen with the test forests | 83.8% |
+
+- Keeping the best snapshot by validation gained 11.3 points over keeping the last one
+  (standard error 3.6). It was better in eight runs, the same in two and worse in none,
+  and it recovered 92% of the gap to the best possible.
+- Both pre-registered conditions for calling the method supported held, and six of eight
+  predictions overall.
+- It works because the two scores move together during training: rank correlation +0.84
+  across snapshots on separate forests, +0.82 inside single runs.
+- Success in dense forest moved by a median of 13 points between snapshots half a million
+  steps apart, in every run.
+- Checked afterwards: validation and test share no forest, and shuffling each run's
+  validation scores destroyed the effect in all 20,000 trials.
+- Two predictions were wrong. Validation inside the training range helped more than
+  predicted (small dips in range coincide with collapses outside it), though it ties too
+  often to single out a snapshot. And selection did not narrow the spread between runs.
+- Fifty validation forests per snapshot recover about two thirds of the gain.
+- It did nothing reliable for an unrelated failure (a blocked sensor). A validation set
+  protects against the kind of failure it resembles.
+- The rule chooses after training has finished. It has not been tested as a rule for when
+  to stop.
+
+```bash
+python scripts/checkpoints.py              # train with snapshots, fly them all, score the rule
+python scripts/checkpoints_posthoc.py      # the follow-up checks
+```
+
+## A validation set for sensor faults
+
+The other direction of the checkpoint selection test. No new training: the same 100
+snapshots were flown under sensor faults on two fresh sets of forests. Rules chose
+snapshots by a fault validation score, and were tested on that fault, on other faults,
+and on two faults no rule validated on. Hypotheses are in `docs/prereg_m11.md`, tables
+in `results/fault_validation/`, and the walkthrough is `docs/m11_fault_validation.pdf`.
+
+| Fault | Last snapshot | Snapshot chosen by that fault | Best possible |
+| --- | --- | --- | --- |
+| Left 5 beams blocked | 42.0% | 96.8% | 97.0% |
+| Centre 5 beams dead | 76.8% | 80.9% | 82.6% |
+| Left half of fan dead | 93.4% | 95.6% | 97.2% |
+
+- A fault validation set works for the fault it contains. It was pre-registered to count
+  as working for two of the three faults, and did: the blocked beams and the dead centre
+  beams. Six of eight predictions held.
+- Protection is specific. Choosing by a fault recovered 76% of the gap on that fault and
+  -4% on the others. Compared with a typical snapshot from the same run, a snapshot
+  chosen for one condition was about as good as a random one on every other.
+- Tolerance of dead beams barely drifts during training (a spread of 9 to 15 points
+  across a run's snapshots, against 37 for dense forest and 86 for the blocked beams),
+  so there is little for selection to choose between. That prediction was wrong.
+- Snapshots that handle a dead left half better handle a dead right half worse (rank
+  correlation about -0.46 inside a run). Choosing for the left-half fault cost 6.3 points
+  on the right-half fault. Found afterwards, not predicted.
+- One rule that ranks snapshots on everything at once fixed the blocked beams and lost
+  the dense-forest gain entirely (66.8% against 82.8% for the single-purpose rule). Even
+  the best all-rounder chosen with the test forests reaches only 71.8% in dense forest:
+  the skills move independently, and ten snapshots rarely include one that is best at
+  several.
+- A two-stage rule devised after seeing the results (pass the blocked-beam check, then
+  take the best dense-forest validation score) gives 79.5% and 88.2%. It is a lead for
+  the next test, not a result.
+- The blocked-beam check needs five validation flights per snapshot. The dead-beam checks
+  need fifty or more.
+
+```bash
+python scripts/fault_validation.py              # fly the saved snapshots under faults, score the rules
+python scripts/fault_validation_posthoc.py      # the follow-up checks
+```
+
+## A staged rule on new runs
+
+A test of the two-stage rule from the previous section on ten training runs that did not
+exist when it was written (seeds 2000 to 2900, twenty snapshots each), with a mirror-image
+blocked-sensor fault added so that both sides are checked. A snapshot must complete 90% of
+50 validation flights with each side blocked, and the best validation score at density 0.50
+among those is kept. Hypotheses are in `docs/prereg_m12.md`, tables in `results/staged/`,
+and the walkthrough is `docs/m12_staged.pdf`.
+
+| Rule | Density 0.80 | Left 5 blocked | Right 5 blocked | Runs coping with both |
+| --- | --- | --- | --- | --- |
+| Last snapshot | 61.0% | 61.2% | 76.0% | 3 of 10 |
+| Best at density 0.50 | 81.9% | 61.0% | 76.7% | 3 of 10 |
+| Staged, left check only | 72.2% | 89.8% | 68.8% | 5 of 10 |
+| Staged, both checks | 69.6% | 86.2% | 92.2% | 6 of 10 |
+| Best possible, each alone | 85.2% | 91.8% | 96.3% | 6 of 10 |
+
+- Checkpoint selection repeated on the new runs: +20.9 points at density 0.80 over the last
+  snapshot (standard error 4.3), 86% of the gap, better in all ten runs. With the earlier
+  ten runs that makes twenty: a mean gain of 16.1 points, better in 18, the same in 2,
+  worse in none.
+- The staged rule did not deliver. It was pre-registered to cope with both blocked sensors
+  in at least 7 runs and to keep at least half of the dense-forest gain. It coped in 6 and
+  kept 41%. Five of eight predictions held.
+- The follow-up checks point at training, not at the rule. A snapshot coping with both
+  sides exists in only 6 of the 10 runs, and the rule found one in all 6. In the other 4,
+  none of twenty snapshots coped with both.
+- Coping on the left and coping on the right are separate skills: 42% and 50% of mature
+  snapshots cope with one side, and 20% with both, which is what independence predicts.
+  Each run tends to hold one side or the other for most of its training. Found
+  afterwards, not predicted.
+- Where something passed both checks (6 runs), every kept snapshot coped with both sides
+  at 98%, for 4.8 points at density 0.80. Where nothing passed, the pre-registered
+  fallback kept the least bad snapshot on the checks alone, in one run a snapshot too
+  young to fly dense forest (11%). That fallback was a design mistake.
+- A check on one side protects that side only: the left-only rule coped with the right
+  sensor blocked in 5 runs, the same as a typical snapshot.
+- Stopping early under the staged rule cost nothing and saved 8% of the training, against
+  a bar of 10%. The same patience rule on the plain density score, run afterwards, stopped
+  early in 9 of 10 runs, used 78% of the training and kept the same snapshot every time.
+
+```bash
+python scripts/staged.py              # train ten runs, fly every snapshot, score the rules
+python scripts/staged_posthoc.py      # the follow-up checks
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -119,7 +438,9 @@ cost for flying sideways, because the dense beams face forward.
 
 Each milestone has a prose walkthrough in `docs/` that explains the design choices, the
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
-`m2_learning.pdf`, `m3_comparison.pdf` and `m4_stress.pdf`.
+`m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
+`m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
+`m11_fault_validation.pdf` and `m12_staged.pdf`.
 
 ## Quickstart
 
@@ -132,7 +453,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 37 tests
+pytest                                                    # 64 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -170,7 +491,10 @@ forest_flight/
   evaluate.py    scoring harness
   pilots.py      classical pilots: blind straight line, and gap-seeking sense-and-avoid
   policy.py      load a trained policy
-  stats.py       intervals, rank correlation and paired counts for reporting
+  stats.py       intervals, rank correlation, permutation test and paired counts for reporting
+  native.py      load the C++ library and fly it inside the simulator
+  assurance.py   ensembles of policies, and a brake monitor with a recovery controller
+cpp/             C++20 flight code: controllers, classical pilot, policy inference, benchmark
 scripts/
   train.py       train a policy
   evaluate.py    score pilots on held-out forests
@@ -178,19 +502,39 @@ scripts/
   view.py        3D viewer
   demo.py        milestone 1 demo: hand-written controller on a fixed route
   census.py      train the same recipe with many seeds and measure the spread (resumable)
+  assurance.py   run-time assurance experiment: brake monitor tuning and the ensemble test
+  assurance_posthoc.py  follow-up check on whether disagreement warns of failure
+  selection.py   train ten new seeds and test whether a near-range check picks the robust ones
+  retrain.py     two changes to training, each on its own: sensor faults in training, and longer training
+  retrain_posthoc.py  follow-up checks on the retraining results
+  checkpoints.py  save snapshots during training and test choosing one by a near-range check
+  checkpoints_posthoc.py  follow-up checks on the checkpoint selection result
+  fault_validation.py  fly the saved snapshots under sensor faults and test choosing by a fault validation set
+  fault_validation_posthoc.py  follow-up checks on the fault validation result
+  staged.py      ten new runs of twenty snapshots, and a two-stage rule for choosing one
+  staged_posthoc.py  follow-up checks on the staged selection result
+  export_policy.py  write a policy's network to the binary file the C++ code loads
+  planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
   walkthrough.py render docs/src/*.md to the PDFs in docs/ (needs reportlab and DejaVu fonts)
 policies/
   forest_v1.zip, forest_v2.zip   trained policies, seeds 0 and 1, 2.5 m/s limit
   forest_v3_speed35.zip, forest_v4_speed50.zip   policies trained at 3.5 and 5.0 m/s
+  census/seed_0.zip ... seed_9.zip   the ten census policies and their training logs
+  selection/seed_10.zip ... seed_19.zip   the ten policies of the selection test
+  retrain/        ten fault-trained policies, and the selection policies at 2x and 3x training
+  checkpoints/    ten runs of ten snapshots each
+  staged/         ten more runs of twenty snapshots each
+                  (snapshot files are left out of git, about 170 MB. The scripts rebuild
+                  them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m4_stress.pdf                     prose walkthrough of each milestone
-  prereg_m4.md, prereg_m5.md                             hypotheses written before the runs
+  m1_simulator.pdf ... m12_staged.pdf                    prose walkthrough of each milestone
+  prereg_m4.md, m5, m7, m8, m9, m10, m11, m12            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           37 behaviour tests
+tests/           64 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -206,7 +550,15 @@ tests/           37 behaviour tests
 
 ## Roadmap
 
-1. Several seeds per condition, so results outside the training range come with a spread.
-2. Train with dead beams and denser forests in the mix, and see whether the spread closes.
-3. A classical pilot whose safety margin shrinks in tight spaces, as a stronger baseline.
-4. Paired statistics, since every pilot flies the same forests.
+1. Change what a run can learn about a blocked sensor, so that every run produces
+   snapshots that cope on both sides: blocked beams on both sides during training, or a
+   way for the policy to see that a beam is unreliable (a health flag per beam, or
+   memory). Selection found the right snapshot whenever one existed. In four runs of ten
+   none did.
+2. Test the staged rule across runs instead of inside one, with a fallback on the
+   dense-forest score, pre-registered.
+3. Test patience stopping on the plain density score as a pre-registered rule. Run
+   afterwards on existing data it saved 22% of the training at no cost.
+4. Make the simulator more realistic (motor lag, sensor noise, shorter and slower range
+   sensing, wind), fly the existing policies in it unchanged, then retrain.
+5. Fly the classical pilot against a real autopilot stack in software-in-the-loop.

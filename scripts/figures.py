@@ -274,9 +274,603 @@ def m4_speed() -> None:
     plt.close(fig)
 
 
+def m5_census() -> None:
+    """Every seed as a dot, per condition, with the classical pilot for reference."""
+    import json
+
+    path = ROOT / "results" / "census" / "results.jsonl"
+    if not path.exists():
+        print("  (no census results yet, skipping m5_census)")
+        return
+    rate: dict[tuple[str, str], float] = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            cell = json.loads(line)
+            rate[(cell["pilot"], cell["condition"])] = 100 * float(np.mean(cell["success"]))
+    conditions = [
+        ("density 0.15 (in training range)", "density 0.15\n(in training range)"),
+        ("density 0.30", "density 0.30"),
+        ("density 0.50", "density 0.50"),
+        ("density 0.80", "density 0.80"),
+        ("left half of fan dead, density 0.15", "left half of\nfan dead"),
+        ("centre 5 beams dead, density 0.15", "centre 5\nbeams dead"),
+    ]
+    seeds = sorted({p for p, _ in rate if p != "classical"}, key=lambda n: int(n.split("_")[1]))
+    fig, ax = plt.subplots(figsize=(9, 3.9))
+    rng = np.random.default_rng(0)
+    for i, (key, _) in enumerate(conditions):
+        vals = np.array([rate[(s, key)] for s in seeds])
+        ax.scatter(i + rng.uniform(-0.13, 0.13, len(vals)), vals, color=BLUE, s=26, alpha=0.8,
+                   label="learned policy, one dot per seed" if i == 0 else None, zorder=3)
+        ax.plot([i - 0.25, i + 0.25], [np.median(vals)] * 2, color=BLUE, lw=1.5, zorder=2)
+        ax.scatter(i, rate[("classical", key)], color=ORANGE, marker="s", s=55,
+                   label="classical gap pilot" if i == 0 else None, zorder=4)
+    ax.axvspan(0.5, 5.5, color="grey", alpha=0.10)
+    ax.text(0.55, 3, "outside the training conditions", fontsize=8, color="#444")
+    ax.set_xticks(range(len(conditions)))
+    ax.set_xticklabels([label for _, label in conditions], fontsize=8.5)
+    ax.set_ylabel("success on 200 held-out forests (%)")
+    ax.set_ylim(0, 103)
+    ax.legend(loc="lower left", bbox_to_anchor=(0.0, 0.08), fontsize=8)
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m5_census.png", dpi=150)
+    plt.close(fig)
+
+
+def m7_ensemble() -> None:
+    """The ten members as dots, with the two ensembles of those same ten on top."""
+    import json
+
+    path = ROOT / "results" / "assurance" / "results.jsonl"
+    if not path.exists():
+        print("  (no assurance results yet, skipping m7_ensemble)")
+        return
+    rate: dict[tuple[str, str], float] = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            cell = json.loads(line)
+            rate[(cell["arm"], cell["condition"])] = 100 * float(np.mean(cell["success"]))
+    conditions = [
+        ("density 0.15 (in training range)", "density 0.15\n(in training range)"),
+        ("density 0.30", "density 0.30"),
+        ("density 0.50", "density 0.50"),
+        ("density 0.80", "density 0.80"),
+        ("left half of fan dead, density 0.15", "left half of\nfan dead"),
+        ("centre 5 beams dead, density 0.15", "centre 5\nbeams dead"),
+    ]
+    fig, ax = plt.subplots(figsize=(9, 3.9))
+    rng = np.random.default_rng(0)
+    for i, (key, _) in enumerate(conditions):
+        vals = np.array([rate[(f"single:seed_{k}", key)] for k in range(10)])
+        ax.scatter(i - 0.12 + rng.uniform(-0.10, 0.10, len(vals)), vals, color=BLUE, s=24, alpha=0.75,
+                   label="one policy alone, one dot per seed" if i == 0 else None, zorder=3)
+        ax.plot([i - 0.30, i + 0.06], [np.median(vals)] * 2, color=BLUE, lw=1.5, zorder=2)
+        ax.scatter(i + 0.20, rate[("ensemble_mean", key)], color=ORANGE, marker="D", s=50,
+                   label="all ten, actions averaged" if i == 0 else None, zorder=4)
+        ax.scatter(i + 0.34, rate[("ensemble_medoid", key)], color=GREEN, marker="^", s=60,
+                   label="all ten, most central action" if i == 0 else None, zorder=4)
+    ax.axvspan(0.5, 5.5, color="grey", alpha=0.10)
+    ax.text(0.55, 3, "outside the training conditions", fontsize=8, color="#444")
+    ax.set_xticks(range(len(conditions)))
+    ax.set_xticklabels([label for _, label in conditions], fontsize=8.5)
+    ax.set_ylabel("success on 200 fresh forests (%)")
+    ax.set_ylim(0, 103)
+    ax.legend(loc="lower left", bbox_to_anchor=(0.0, 0.08), fontsize=8)
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m7_ensemble.png", dpi=150)
+    plt.close(fig)
+
+
+def m7_disagreement() -> None:
+    """Why the whole-flight disagreement score looked good and was not."""
+    import json
+
+    from forest_flight.stats import auc
+
+    path = ROOT / "results" / "assurance" / "traces.json"
+    if not path.exists():
+        print("  (no disagreement traces yet, skipping m7_disagreement)")
+        return
+    cells = {c["condition"]: c for c in json.loads(path.read_text())}
+    hz, back = 50, 100
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 3.6), gridspec_kw={"width_ratios": [1.25, 1]})
+
+    cell = cells["density 0.80"]
+    ok = np.array(cell["success"], dtype=bool)
+    t = -np.arange(back, 0, -1) / hz
+    for flag, colour, label in ((True, BLUE, "flights that reached the goal"), (False, RED, "flights that crashed")):
+        rows = [np.array(tr[-back:]) for tr, s in zip(cell["traces"], ok) if s == flag and len(tr) >= back]
+        left.plot(t, np.mean(rows, axis=0), color=colour, lw=1.8, label=f"{label} ({len(rows)})")
+    left.set_xlabel("seconds before the flight ended")
+    left.set_ylabel("disagreement between the ten members")
+    left.set_title("Density 0.80: disagreement near the end of a flight", fontsize=9.5)
+    left.legend(fontsize=8, loc="upper left")
+    left.grid(alpha=0.25)
+
+    names = ["density 0.15 (in training range)", "density 0.30", "density 0.50", "density 0.80",
+             "left half of fan dead, density 0.15", "centre 5 beams dead, density 0.15"]
+    short = ["0.15", "0.30", "0.50", "0.80", "left half\ndead", "centre\ndead"]
+    whole, early = [], []
+    for name in names:
+        c = cells[name]
+        ok = np.array(c["success"], dtype=bool)
+        traces = [np.array(tr) for tr in c["traces"]]
+        whole.append(auc([tr.mean() for tr in traces], ~ok))
+        keep = np.array([len(tr) > hz for tr in traces])
+        early.append(auc([tr[:hz].mean() for tr, k in zip(traces, keep) if k], ~ok[keep]))
+    x = np.arange(len(names))
+    right.bar(x - 0.2, whole, 0.4, color=ORANGE, label="averaged over the whole flight")
+    right.bar(x + 0.2, early, 0.4, color=BLUE, label="first second only")
+    right.axhline(0.5, color="k", lw=1, ls="--")
+    right.text(5.45, 0.515, "coin flip", fontsize=7.5, ha="right")
+    right.set_xticks(x)
+    right.set_xticklabels(short, fontsize=8)
+    right.set_ylim(0, 1.3)
+    right.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+    right.set_ylabel("how well it separates failures (AUC)")
+    right.set_title("Does disagreement predict failure?", fontsize=9.5)
+    right.legend(fontsize=7.5, loc="upper left")
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m7_disagreement.png", dpi=150)
+    plt.close(fig)
+
+
+def m8_selection() -> None:
+    """Selection score against far-range success, for the new ten and the earlier ten."""
+    import json
+
+    new_path = ROOT / "results" / "selection" / "results.jsonl"
+    if not new_path.exists():
+        print("  (no selection results yet, skipping m8_selection)")
+        return
+
+    def load(path, key):
+        out = {}
+        for line in path.read_text().splitlines():
+            if line.strip():
+                cell = json.loads(line)
+                out[(cell[key[0]], cell[key[1]])] = 100 * float(np.mean(cell["success"]))
+        return out
+
+    new = load(new_path, ("pilot", "cell"))
+    seeds = list(range(10, 20))
+    target = np.array([new[(f"seed_{k}", "test 0.80")] for k in seeds])
+    old_x, old_y = {}, None
+    census_path, m7_path = ROOT / "results" / "census" / "results.jsonl", ROOT / "results" / "assurance" / "results.jsonl"
+    if census_path.exists() and m7_path.exists():
+        census, m7 = load(census_path, ("pilot", "condition")), load(m7_path, ("arm", "condition"))
+        old_x = {"select 0.15 (in training range)": [census[(f"seed_{k}", "density 0.15 (in training range)")] for k in range(10)],
+                 "select 0.50": [census[(f"seed_{k}", "density 0.50")] for k in range(10)]}
+        old_y = [m7[(f"single:seed_{k}", "density 0.80")] for k in range(10)]
+
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.9), sharey=True)
+    panels = [("select 0.15 (in training range)", "selection score at density 0.15, inside the training range (%)"),
+              ("select 0.50", "selection score at density 0.50, just outside it (%)")]
+    for ax, (cell, label) in zip(axes, panels):
+        x = np.array([new[(f"seed_{k}", cell)] for k in seeds])
+        if old_y is not None:
+            ax.scatter(old_x[cell], old_y, facecolors="none", edgecolors="grey", s=30,
+                       label="earlier ten (where the idea came from)", zorder=2)
+        ax.scatter(x, target, color=BLUE, s=34, label="ten new policies", zorder=3)
+        if cell == "select 0.50":
+            pick = int(np.argmax(x))
+            ax.scatter(x[pick], target[pick], facecolors="none", edgecolors=RED, s=190, lw=1.8,
+                       label="the policy the rule picked", zorder=4)
+            for k, xi, yi in zip(seeds, x, target):
+                ax.annotate(str(k), (xi, yi), textcoords="offset points", xytext=(5, -9), fontsize=7, color="#333")
+        ax.set_xlabel(label, fontsize=8.5)
+        ax.grid(alpha=0.25)
+        ax.legend(fontsize=7.5, loc="lower right" if cell == "select 0.50" else "lower left")
+    axes[0].set_ylabel("success at density 0.80 on separate forests (%)")
+    fig.tight_layout()
+    fig.savefig(FIG / "m8_selection.png", dpi=150)
+    plt.close(fig)
+
+
+def _retrain_rates() -> dict | None:
+    import json
+
+    path = ROOT / "results" / "retrain" / "results.jsonl"
+    if not path.exists():
+        return None
+    rate = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            cell = json.loads(line)
+            rate[(cell["pilot"], cell["condition"])] = 100 * float(np.mean(cell["success"]))
+    return rate
+
+
+def m9_faults() -> None:
+    """Baseline policies against fault-trained ones, condition by condition."""
+    rate = _retrain_rates()
+    if rate is None:
+        print("  (no retraining results yet, skipping m9_faults)")
+        return
+    conditions = [("left half of fan dead", "left half\ndead"), ("centre 5 beams dead", "centre 5\ndead"),
+                  ("centre 5 beams frozen after 1 s", "centre 5 frozen\nafter 1 s"), ("left 5 beams blocked", "left 5\nblocked"),
+                  ("density 0.50", "clean,\ndensity 0.50"), ("density 0.80", "clean,\ndensity 0.80")]
+    fig, ax = plt.subplots(figsize=(9, 3.9))
+    rng = np.random.default_rng(0)
+    for i, (key, _) in enumerate(conditions):
+        base = np.array([rate[(f"base_seed_{k}", key)] for k in range(20)])
+        fault = np.array([rate[(f"fault_seed_{k}", key)] for k in range(20, 30)])
+        ax.scatter(i - 0.2 + rng.uniform(-0.09, 0.09, len(base)), base, color=BLUE, s=20, alpha=0.7,
+                   label="baseline, 20 policies" if i == 0 else None, zorder=3)
+        ax.scatter(i + 0.2 + rng.uniform(-0.09, 0.09, len(fault)), fault, color=ORANGE, s=20, alpha=0.8,
+                   label="trained on dead beams, 10 policies" if i == 0 else None, zorder=3)
+        ax.plot([i - 0.36, i - 0.04], [base.mean()] * 2, color=BLUE, lw=2, zorder=4)
+        ax.plot([i + 0.04, i + 0.36], [fault.mean()] * 2, color=ORANGE, lw=2, zorder=4)
+        ax.plot([i - 0.42, i + 0.42], [rate[("classical", key)]] * 2, color="k", lw=1, ls="--",
+                label="classical pilot" if i == 0 else None, zorder=2)
+    ax.axvspan(-0.5, 1.5, color="grey", alpha=0.10)
+    ax.text(-0.45, 3, "faults of the trained kind", fontsize=8, color="#444")
+    ax.text(1.55, 3, "faults never trained", fontsize=8, color="#444")
+    ax.axvline(3.5, color="grey", lw=0.8)
+    ax.set_xticks(range(len(conditions)))
+    ax.set_xticklabels([label for _, label in conditions], fontsize=8.5)
+    ax.set_ylabel("success on 200 fresh forests (%)")
+    ax.set_ylim(-3, 104)
+    ax.legend(loc="lower right", fontsize=7.5)
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m9_faults.png", dpi=150)
+    plt.close(fig)
+
+
+def m9_drift() -> None:
+    """The same ten policies at one, two and three times the training."""
+    rate = _retrain_rates()
+    if rate is None or ("long3_seed_10", "density 0.80") not in rate:
+        print("  (no retraining results yet, skipping m9_drift)")
+        return
+    seeds = list(range(10, 20))
+    far = np.array([[rate[(f"{p}_seed_{k}", "density 0.80")] for p in ("base", "long2", "long3")] for k in seeds])
+    near = np.array([[rate[(f"{p}_seed_{k}", "density 0.50")] for p in ("base", "long2", "long3")] for k in seeds])
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 3.9), gridspec_kw={"width_ratios": [1.15, 1]})
+    colours = plt.cm.tab10(np.linspace(0, 1, 10))
+    for row, k, colour in zip(far, seeds, colours):
+        left.plot([1, 2, 3], row, marker="o", ms=4, lw=1.3, color=colour)
+        left.annotate(str(k), (3, row[2]), textcoords="offset points", xytext=(6, -3), fontsize=7, color=colour)
+    left.plot([1, 2, 3], far.mean(axis=0), color="k", lw=2.5, marker="s", ms=5, label="mean of the ten")
+    left.set_xticks([1, 2, 3])
+    left.set_xticklabels(["2.6 million steps\n(original)", "5.2 million", "7.8 million"], fontsize=8.5)
+    left.set_xlim(0.8, 3.35)
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_title("Ten policies, each trained on", fontsize=9.5)
+    left.legend(fontsize=8, loc="lower left")
+    left.grid(alpha=0.25)
+
+    d_near = np.concatenate([near[:, 1] - near[:, 0], near[:, 2] - near[:, 1]])
+    d_far = np.concatenate([far[:, 1] - far[:, 0], far[:, 2] - far[:, 1]])
+    right.axhline(0, color="grey", lw=0.8)
+    right.axvline(0, color="grey", lw=0.8)
+    right.scatter(d_near, d_far, color=BLUE, s=28, zorder=3)
+    right.set_xlabel("change in success at density 0.50 (points)")
+    right.set_ylabel("change at density 0.80 (points)")
+    right.set_title("Each training step: near range against far range", fontsize=9.5)
+    right.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m9_drift.png", dpi=150)
+    plt.close(fig)
+
+
+def _checkpoint_tables():
+    import json
+
+    path = ROOT / "results" / "checkpoints" / "results.jsonl"
+    if not path.exists():
+        return None
+    cells = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            cell = json.loads(line)
+            cells[(cell["pilot"], cell["cell"])] = cell["success"]
+    seeds = sorted({int(p.split("_")[1]) for p, _ in cells})
+    snaps = max(int(p.split("_")[3]) for p, _ in cells)
+
+    def table(cell):
+        return np.array([[cells[(f"run_{s}_ck_{k}", cell)] for k in range(1, snaps + 1)] for s in seeds])
+
+    return seeds, table("validation 0.50"), table("test 0.80"), table("validation 0.15 (in training range)")
+
+
+def m10_runs() -> None:
+    """Every run: near-range and far-range success at each snapshot, and the snapshot the rule kept."""
+    tables = _checkpoint_tables()
+    if tables is None:
+        print("  (no checkpoint results yet, skipping m10_runs)")
+        return
+    seeds, near_raw, far_raw, _ = tables
+    near, far = 100 * near_raw.mean(axis=2), 100 * far_raw.mean(axis=2)
+    x = 0.52 * np.arange(1, far.shape[1] + 1)
+    fig, axes = plt.subplots(2, 5, figsize=(9.4, 4.3), sharex=True, sharey=True)
+    for i, (ax, seed) in enumerate(zip(axes.ravel(), seeds)):
+        pick = int(np.argmax(near[i] + 1e-6 * np.arange(len(x))))
+        ax.plot(x, near[i], color="grey", lw=1.1, ls="--", label="validation, density 0.50")
+        ax.plot(x, far[i], color=BLUE, lw=1.5, label="test, density 0.80")
+        ax.scatter(x[-1], far[i, -1], marker="s", s=34, color="k", zorder=4, label="last snapshot")
+        ax.scatter(x[pick], far[i, pick], s=95, facecolors="none", edgecolors=RED, lw=1.8, zorder=5, label="snapshot the rule kept")
+        ax.set_title(f"run {seed}", fontsize=8.5)
+        ax.set_ylim(0, 103)
+        ax.grid(alpha=0.25)
+        ax.tick_params(labelsize=7.5)
+    for ax in axes[1]:
+        ax.set_xlabel("million training steps", fontsize=8)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("success (%)", fontsize=8)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=4, fontsize=8, frameon=False)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    fig.savefig(FIG / "m10_runs.png", dpi=150)
+    plt.close(fig)
+
+
+def m10_rules() -> None:
+    """What each way of choosing a snapshot gets, and how the gain depends on the validation budget."""
+    tables = _checkpoint_tables()
+    if tables is None:
+        print("  (no checkpoint results yet, skipping m10_rules)")
+        return
+    seeds, near_raw, far_raw, in_raw = tables
+    near, far, inside = (100 * t.mean(axis=2) for t in (near_raw, far_raw, in_raw))
+    runs, order = np.arange(len(seeds)), np.arange(far.shape[1])
+    mature = order + 1 >= 0.4 * len(order)
+    pick = (near + 1e-6 * order).argmax(axis=1)
+    pick_in = (inside + 1e-6 * order).argmax(axis=1)
+    groups = [("average\nmature\nsnapshot", far[:, mature].mean(axis=1), "grey"),
+              ("last\nsnapshot", far[:, -1], "k"),
+              ("best by\nin-range\nvalidation", far[runs, pick_in], ORANGE),
+              ("best by\nnear-range\nvalidation", far[runs, pick], RED),
+              ("best\npossible", far.max(axis=1), GREEN)]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 3.9), gridspec_kw={"width_ratios": [1.35, 1]})
+    rng = np.random.default_rng(0)
+    for i, (label, values, colour) in enumerate(groups):
+        left.scatter(i + rng.uniform(-0.12, 0.12, len(values)), values, color=colour, s=22, alpha=0.75, zorder=3)
+        left.plot([i - 0.28, i + 0.28], [values.mean()] * 2, color=colour, lw=2.4, zorder=4)
+        left.text(i, 97.2, f"mean {values.mean():.1f}", ha="center", fontsize=8, color=colour, fontweight="bold")
+    left.set_xticks(range(len(groups)))
+    left.set_xticklabels([g[0] for g in groups], fontsize=8)
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_ylim(50, 100)
+    left.set_title("Ten runs, five ways of choosing a snapshot", fontsize=9.5)
+    left.grid(axis="y", alpha=0.25)
+
+    last, best = far[:, -1].mean(), far.max(axis=1).mean()
+    sizes, shares = [5, 10, 25, 50, 100, 150, 200], []
+    total = near_raw.shape[2]
+    for size in sizes:
+        means = []
+        for _ in range(1 if size == total else 600):
+            idx = np.arange(total) if size == total else rng.choice(total, size, replace=False)
+            sub = near_raw[:, :, idx].mean(axis=2)
+            chosen = (sub + 1e-6 * order).argmax(axis=1)
+            means.append(far[runs, chosen].mean())
+        shares.append(100 * (np.mean(means) - last) / (best - last))
+    right.plot(sizes, shares, color=RED, marker="o", ms=4, lw=1.6)
+    right.axhline(100, color=GREEN, lw=1, ls="--")
+    right.axhline(0, color="k", lw=1, ls="--")
+    right.text(200, 102, "best possible", fontsize=7.5, ha="right", color=GREEN)
+    right.text(200, 2, "keeping the last snapshot", fontsize=7.5, ha="right")
+    right.set_xlabel("validation forests flown per snapshot")
+    right.set_ylabel("share of the available gain recovered (%)")
+    right.set_ylim(-8, 112)
+    right.set_title("How many validation flights it takes", fontsize=9.5)
+    right.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m10_rules.png", dpi=150)
+    plt.close(fig)
+
+
+def m11_matrix() -> None:
+    """What choosing by each validation score does to each test condition, against a typical snapshot."""
+    try:
+        import fault_validation_posthoc as post
+        seeds, val, _, test, near, picks, _ = post.load()
+    except (FileNotFoundError, KeyError, ValueError):
+        print("  (no fault validation results yet, skipping m11_matrix)")
+        return
+    rows = ["left half dead", "centre 5 dead", "left 5 blocked", "density 0.50"]
+    cols = ["left half dead", "centre 5 dead", "left 5 blocked", "centre 5 frozen", "right half dead", "density 0.80"]
+    runs, order = np.arange(len(seeds)), np.arange(near.shape[1])
+    mature = order + 1 >= 0.4 * len(order)
+    gain, z = np.zeros((len(rows), len(cols))), np.zeros((len(rows), len(cols)))
+    for i, r in enumerate(rows):
+        for j, c in enumerate(cols):
+            d = test[c][runs, picks[r]] - test[c][:, mature].mean(axis=1)
+            gain[i, j], z[i, j] = d.mean(), d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))
+    fig, ax = plt.subplots(figsize=(9, 3.5))
+    image = ax.imshow(np.clip(z, -5, 5), cmap="RdBu", vmin=-5, vmax=5, aspect="auto")
+    for i in range(len(rows)):
+        for j in range(len(cols)):
+            ax.text(j, i, f"{gain[i, j]:+.1f}", ha="center", va="center", fontsize=10,
+                    color="white" if abs(z[i, j]) > 3.2 else "black", fontweight="bold" if abs(z[i, j]) > 2 else "normal")
+    ax.set_xticks(range(len(cols)))
+    ax.set_xticklabels([c.replace(" dead", "\ndead").replace(" blocked", "\nblocked").replace(" frozen", "\nfrozen")
+                        .replace("density ", "density\n") for c in cols], fontsize=8.5)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels(rows, fontsize=8.5)
+    ax.set_xlabel("tested on", fontsize=9)
+    ax.set_ylabel("snapshot chosen by\nvalidation on", fontsize=9)
+    ax.xaxis.set_label_position("top")
+    ax.xaxis.tick_top()
+    bar = fig.colorbar(image, ax=ax, fraction=0.03, pad=0.02)
+    bar.set_label("gain in standard errors", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(FIG / "m11_matrix.png", dpi=150)
+    plt.close(fig)
+
+
+def m11_tradeoffs() -> None:
+    """Mirror faults pull against each other, and no single rule gets dense forest and the blocked beams."""
+    try:
+        import fault_validation_posthoc as post
+        from forest_flight.stats import mean_rank, pick_best
+        seeds, val, _, test, near, picks, _ = post.load()
+    except (FileNotFoundError, KeyError, ValueError):
+        print("  (no fault validation results yet, skipping m11_tradeoffs)")
+        return
+    runs, order = np.arange(len(seeds)), np.arange(near.shape[1])
+    mature = order + 1 >= 0.4 * len(order)
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 3.9), gridspec_kw={"width_ratios": [1, 1.35]})
+
+    a, b = test["left half dead"][:, mature], test["right half dead"][:, mature]
+    da, db = (a - a.mean(axis=1, keepdims=True)).ravel(), (b - b.mean(axis=1, keepdims=True)).ravel()
+    left.axhline(0, color="grey", lw=0.8)
+    left.axvline(0, color="grey", lw=0.8)
+    left.scatter(da, db, color=BLUE, s=20, alpha=0.75, zorder=3)
+    slope = np.polyfit(da, db, 1)
+    xs = np.array([da.min(), da.max()])
+    left.plot(xs, np.polyval(slope, xs), color=RED, lw=1.5)
+    left.set_xlabel("left half dead: points above the run's average", fontsize=8.5)
+    left.set_ylabel("right half dead: points above the run's average", fontsize=8.5)
+    left.set_title("Mirror faults pull against each other", fontsize=9.5)
+    left.grid(alpha=0.25)
+
+    blocked_ok = val["left 5 blocked"] >= 90
+    staged = np.array([pick_best(np.where(blocked_ok[i], near[i], -1.0) if blocked_ok[i].any() else near[i], order) for i in runs])
+    both = np.array([pick_best(mean_rank([test["density 0.80"][i], test["left 5 blocked"][i]]), order) for i in runs])
+    options = [("the last\nsnapshot", np.full(len(seeds), len(order) - 1)), ("chosen for\ndense\nforest", picks["density 0.50"]),
+               ("chosen for\nblocked\nbeams", picks["left 5 blocked"]), ("pre-\nregistered\nall-four rule", picks["all four"]),
+               ("two-stage\nrule (devised\nafterwards)", staged), ("best\npossible\nfor both", both)]
+    x = np.arange(len(options))
+    dense = [test["density 0.80"][runs, pick].mean() for _, pick in options]
+    block = [test["left 5 blocked"][runs, pick].mean() for _, pick in options]
+    right.bar(x - 0.2, dense, 0.4, color=BLUE, label="density 0.80")
+    right.bar(x + 0.2, block, 0.4, color=ORANGE, label="left 5 beams blocked")
+    for xi, d, bl in zip(x, dense, block):
+        right.text(xi - 0.2, d + 1.5, f"{d:.0f}", ha="center", fontsize=7.5)
+        right.text(xi + 0.2, bl + 1.5, f"{bl:.0f}", ha="center", fontsize=7.5)
+    right.set_xticks(x)
+    right.set_xticklabels([name for name, _ in options], fontsize=7.5)
+    right.set_ylabel("success (%)")
+    right.set_ylim(0, 112)
+    right.set_title("Two skills, six ways of keeping one snapshot", fontsize=9.5)
+    right.legend(fontsize=7.5, loc="upper left", ncol=2)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m11_tradeoffs.png", dpi=150)
+    plt.close(fig)
+
+
+def _staged_tables():
+    try:
+        import staged_posthoc as post
+        seeds, n_snap, val, test, _, picks, stopped_at, _ = post.load()
+    except (FileNotFoundError, KeyError, ValueError):
+        return None
+    return (seeds, n_snap, val, test, picks, stopped_at) if len(seeds) >= 2 else None
+
+
+def m12_grid() -> None:
+    """Every snapshot of every new run: which blocked sensors it copes with, and its dense-forest score."""
+    from matplotlib.patches import Patch
+
+    tables = _staged_tables()
+    if tables is None:
+        print("  (no staged selection results yet, skipping m12_grid)")
+        return
+    seeds, n_snap, val, test, picks, _ = tables
+    left, right = test["left 5 blocked"] >= 90, test["right 5 blocked"] >= 90
+    state = left.astype(int) + 2 * right.astype(int)  # 0 neither, 1 left only, 2 right only, 3 both
+    colours = ["#e6e6e6", "#f4b183", "#9dc3e6", "#70ad47"]
+    far = test["density 0.80"]
+    fig, ax = plt.subplots(figsize=(9.6, 4.3))
+    for i in range(len(seeds)):
+        for k in range(n_snap):
+            ax.add_patch(plt.Rectangle((k - 0.5, i - 0.5), 1, 1, color=colours[state[i, k]], ec="white", lw=1.2))
+            ax.text(k, i + 0.08, f"{far[i, k]:.0f}", ha="center", va="center", fontsize=6.3, color="#222222")
+        ks, kd = picks["Staged, both checks"][i], picks["Best at density 0.50"][i]
+        ax.add_patch(plt.Rectangle((ks - 0.46, i - 0.46), 0.92, 0.92, fill=False, ec="k", lw=1.8, zorder=4))
+        ax.plot(kd, i - 0.33, marker="v", color=RED, ms=4.5, zorder=5)
+    ax.set_xlim(-0.5, n_snap - 0.5)
+    ax.set_ylim(len(seeds) - 0.5, -0.5)
+    ax.set_xticks(range(n_snap))
+    ax.set_xticklabels(range(1, n_snap + 1), fontsize=7.5)
+    ax.set_yticks(range(len(seeds)))
+    ax.set_yticklabels([f"run {s}" for s in seeds], fontsize=8)
+    ax.set_xlabel("snapshot (one every 260,000 training steps)", fontsize=9)
+    for side in ("top", "right", "left", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(length=0)
+    handles = [Patch(color=colours[3], label="copes with both blocked sensors"), Patch(color=colours[1], label="left only"),
+               Patch(color=colours[2], label="right only"), Patch(color=colours[0], label="neither"),
+               plt.Line2D([], [], marker="s", mfc="none", mec="k", mew=1.8, ls="", ms=8, label="kept by the staged rule"),
+               plt.Line2D([], [], marker="v", color=RED, ls="", ms=5, label="best at density 0.50")]
+    ax.legend(handles=handles, fontsize=7.5, ncol=6, loc="upper center", bbox_to_anchor=(0.5, 1.11), frameon=False,
+              columnspacing=1.0, handletextpad=0.4)
+    fig.tight_layout()
+    fig.savefig(FIG / "m12_grid.png", dpi=150)
+    plt.close(fig)
+
+
+def m12_rules() -> None:
+    """Left: checkpoint selection in all twenty runs. Right: what each rule keeps in the ten new ones."""
+    tables = _staged_tables()
+    if tables is None:
+        print("  (no staged selection results yet, skipping m12_rules)")
+        return
+    seeds, n_snap, val, test, picks, _ = tables
+    runs = np.arange(len(seeds))
+    far = test["density 0.80"]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.6, 3.9), gridspec_kw={"width_ratios": [1, 1.45]})
+    new_last, new_best = far[:, -1], far[runs, picks["Best at density 0.50"]]
+    old = _checkpoint_tables()
+    if old is not None:
+        _, near_raw, far_raw, _ = old
+        near_old, far_old = 100 * near_raw.mean(axis=2), 100 * far_raw.mean(axis=2)
+        pick_old = (near_old + 1e-6 * np.arange(far_old.shape[1])).argmax(axis=1)
+        old_last, old_best = far_old[:, -1], far_old[np.arange(len(far_old)), pick_old]
+        for a, b in zip(old_last, old_best):
+            left.plot([0, 1], [a, b], color="grey", lw=1, marker="o", ms=3.5, alpha=0.8)
+        left.plot([], [], color="grey", lw=1, marker="o", ms=3.5, label=f"milestone 10 runs: {old_last.mean():.1f} to {old_best.mean():.1f}")
+    for a, b in zip(new_last, new_best):
+        left.plot([0, 1], [a, b], color=RED, lw=1.1, marker="o", ms=3.5, alpha=0.85)
+    left.plot([], [], color=RED, lw=1.1, marker="o", ms=3.5, label=f"new runs: {new_last.mean():.1f} to {new_best.mean():.1f}")
+    left.set_xticks([0, 1])
+    left.set_xticklabels(["last snapshot", "best at density 0.50\non validation forests"], fontsize=8.5)
+    left.set_xlim(-0.3, 1.3)
+    left.set_ylim(28, 100)
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_title("Checkpoint selection, twenty runs", fontsize=9.5)
+    left.legend(fontsize=7.5, loc="lower right")
+    left.grid(axis="y", alpha=0.25)
+
+    both = (test["left 5 blocked"] >= 90) & (test["right 5 blocked"] >= 90)
+    options = [("last\nsnapshot", "Last snapshot"), ("best at\ndensity 0.50", "Best at density 0.50"),
+               ("staged,\nleft check only", "Staged, left check only"), ("staged,\nboth checks", "Staged, both checks")]
+    x = np.arange(len(options))
+    series = [("density 0.80", BLUE, -0.26), ("left 5 beams blocked", ORANGE, 0.0), ("right 5 beams blocked", GREEN, 0.26)]
+    keys = {"density 0.80": "density 0.80", "left 5 beams blocked": "left 5 blocked", "right 5 beams blocked": "right 5 blocked"}
+    for label, colour, shift in series:
+        values = [test[keys[label]][runs, picks[rule]].mean() for _, rule in options]
+        right.bar(x + shift, values, 0.26, color=colour, label=label)
+        for xi, v in zip(x, values):
+            right.text(xi + shift, v + 1.5, f"{v:.0f}", ha="center", fontsize=7.5)
+    for xi, (_, rule) in zip(x, options):
+        right.text(xi, 109, f"copes with both\nin {int(both[runs, picks[rule]].sum())} of {len(seeds)} runs", ha="center", fontsize=7.5)
+    right.set_xticks(x)
+    right.set_xticklabels([name for name, _ in options], fontsize=8)
+    right.set_ylabel("success (%)")
+    right.set_ylim(0, 124)
+    right.set_yticks(range(0, 101, 20))
+    right.set_title("Ten new runs, four ways of keeping one snapshot", fontsize=9.5)
+    right.legend(fontsize=7.5, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.36), frameon=False)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m12_rules.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
-                 m4_density, m4_faults, m4_speed):
+                 m4_density, m4_faults, m4_speed, m5_census,
+                 m7_ensemble, m7_disagreement, m8_selection,
+                 m9_faults, m9_drift, m10_runs, m10_rules,
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules):
         make()
         print("made", make.__name__)
