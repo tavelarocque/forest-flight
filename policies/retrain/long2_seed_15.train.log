@@ -1,0 +1,27 @@
+  100,000 steps  reward   13.50  success  99.0%  episode   203 steps    9016 steps/s
+  200,000 steps  reward   12.98  success 100.0%  episode   191 steps    8969 steps/s
+  300,000 steps  reward   13.39  success 100.0%  episode   196 steps    9079 steps/s
+  400,000 steps  reward   12.94  success 100.0%  episode   192 steps    8115 steps/s
+  500,000 steps  reward   13.69  success 100.0%  episode   198 steps    8215 steps/s
+  600,000 steps  reward   13.69  success 100.0%  episode   199 steps    8329 steps/s
+  700,000 steps  reward   13.70  success 100.0%  episode   197 steps    8346 steps/s
+  800,000 steps  reward   13.48  success  99.0%  episode   197 steps    8337 steps/s
+  900,000 steps  reward   13.39  success 100.0%  episode   194 steps    8219 steps/s
+1,000,000 steps  reward   13.72  success 100.0%  episode   197 steps    8259 steps/s
+1,100,000 steps  reward   13.27  success 100.0%  episode   192 steps    8299 steps/s
+1,200,000 steps  reward   13.29  success 100.0%  episode   192 steps    8271 steps/s
+1,300,000 steps  reward   13.56  success  99.0%  episode   199 steps    8214 steps/s
+1,400,000 steps  reward   13.68  success 100.0%  episode   199 steps    8225 steps/s
+1,500,000 steps  reward   14.17  success 100.0%  episode   208 steps    8231 steps/s
+1,600,000 steps  reward   13.85  success 100.0%  episode   199 steps    8259 steps/s
+1,700,000 steps  reward   13.61  success 100.0%  episode   197 steps    8272 steps/s
+1,800,000 steps  reward   13.70  success  99.0%  episode   202 steps    8286 steps/s
+1,900,000 steps  reward   13.97  success  99.0%  episode   209 steps    8295 steps/s
+2,000,000 steps  reward   13.87  success  99.0%  episode   215 steps    8248 steps/s
+2,100,000 steps  reward   13.42  success  98.0%  episode   205 steps    8163 steps/s
+2,200,000 steps  reward   13.64  success  99.0%  episode   203 steps    8160 steps/s
+2,300,000 steps  reward   13.31  success  99.0%  episode   200 steps    8156 steps/s
+2,400,000 steps  reward   13.25  success 100.0%  episode   196 steps    8178 steps/s
+2,500,000 steps  reward   13.69  success 100.0%  episode   198 steps    8165 steps/s
+2,600,000 steps  reward   13.64  success 100.0%  episode   199 steps    8130 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/retrain/long2_seed_15/policy.zip
