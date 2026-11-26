@@ -1,13 +1,65 @@
 # forest-flight
 
-A quadrotor that learns to fly through forests it has never seen, in simulation.
+A quadrotor that learns to fly through forests it has never seen, in simulation, and a
+record of what it took to make that policy hold up outside the conditions it trained in.
 
 The vehicle is a Crazyflie-scale quadrotor in MuJoCo. It senses the world through a fan of
 laser range beams, a coarse lidar. A policy trained with reinforcement learning reads
-those ranges and flies to a goal 10 m away through randomly generated forests, and is
-scored against a classical baseline on forests neither has seen.
+those ranges and flies to a goal 10 m away through randomly generated forests.
 
-## Results so far
+## The result
+
+Inside its training conditions the policy was good from the start: 99% of flights. The
+work was everything outside them. Trained once and shipped as it came out, it completed
+61% of flights in forest four times denser than it trained on, and 61% with five of its
+range beams stuck. Two changes, each tested on ten independent training runs with
+predictions written down first, brought that to 88% and over 99%.
+
+| What is shipped | Dense forest (0.80 trees per m^2) | Five beams blocked | Ten beams blocked | In training range |
+| --- | --- | --- | --- | --- |
+| Train once, keep the final policy | 61.0% | 61.2% | 31.1% | 99.3% |
+| Choose the snapshot on a validation set | 81.9% | 61.0% | 18.4% | 99.8% |
+| Train with blocked beams, keep the final policy | 72.0% | 98.5% | 90.5% | 99.2% |
+| Both | 87.7% | 99.6% | 99.7% | 99.7% |
+
+Mean of ten training runs per row, 200 forests per run that no policy trained or was
+chosen on. The ten-beam fault was never used in training.
+
+![Two policies flying the same forest with the same five range beams stuck. The one trained as before circles the goal until it runs out of time. The one trained with blocked beams flies straight to it.](docs/figures/demo_blocked.gif)
+
+One forest, picked to show the usual failure. The policy on the left is the best
+dense-forest policy of its batch on the validation forests, and completes a quarter of
+flights with this fault.
+
+What the two changes are:
+
+- **Choosing the snapshot.** A policy's skill outside its training range drifts up and
+  down as training continues, by about 40 points inside a single run. Saving snapshots and
+  keeping the one that flies best on separate validation forests gained 16 points in
+  dense forest over thirty runs in three experiments. One run was made worse.
+- **Training with blocked beams.** Choosing cannot supply a skill a run never learned. In
+  four runs of ten, no snapshot coped with a blocked sensor on both sides. Putting stuck
+  beams into half the training flights made every run learn it, and the skill carried
+  over to a fault that was never trained.
+
+What did not work, each tested the same way: a run-time brake monitor, ensembles of
+policies, choosing between finished policies, training with dead beams, training three
+times longer, and a two-stage selection rule on runs that lacked the skill. Dead beams
+are still unsolved.
+
+How it was done: every experiment from milestone 4 on has its hypotheses and pass marks
+written in `docs/prereg_*.md` before the run, and since milestone 13 committed to git
+before the run. Test forests are never used for training or for choosing. Results that
+were found after the fact are labelled as such. Each milestone has a prose walkthrough in
+`docs/` that says what can and cannot be claimed.
+
+Limits that apply to everything here: simulation only, one kind of forest, and ten runs
+per experiment. The table above is from an idealised simulator with instant motors and
+no wind. Flown in a harsher one without retraining, the final policy keeps its results in
+sparse forest and loses 11 points in dense forest under mild conditions and 40 under
+moderate ones, mostly to wind and motor lag. See "A less kind simulator" below.
+
+## First results: in and near the training range
 
 Success rate over 200 held-out forests per row. Success means reaching the goal without
 touching a tree or the ground. Every pilot flies the same 200 forests. The two learned
@@ -469,6 +521,48 @@ python scripts/blocked_training.py              # train ten runs, fly every snap
 python scripts/blocked_training_posthoc.py      # the follow-up checks
 ```
 
+## A less kind simulator
+
+The finished policies flown, unchanged, in a simulator with five effects added: motor lag,
+a slower range sensor, a shorter range sensor, wind, and extra mass the controller does
+not know about. Each alone at three strengths and all together, on 200 new forests.
+Nothing was retrained. The strengths are plausible sizes, not measurements of a real
+vehicle. Hypotheses are in `docs/prereg_m14.md`, committed before the run. Tables are in
+`results/realism/` and the walkthrough is `docs/m14_realism.pdf`.
+
+| All five effects together | In range (0.15): learned | classical pilot | Dense forest (0.80): learned | classical pilot |
+| --- | --- | --- | --- | --- |
+| Ideal simulator | 99.7% | 98.5% | 88.2% | 21.0% |
+| Low strength | 99.5% | 94.0% | 77.6% | 11.0% |
+| Middle strength | 98.0% | 74.5% | 47.5% | 0.5% |
+| High strength | 19.4% | 0.0% | 0.3% | 0.0% |
+
+![Success against the strength of each effect, alone and together, in range and in dense forest.](docs/figures/m14_ladder.png)
+
+- Five of eight predictions held. The one the headline rested on did not: with everything
+  at the low strength the policy was to lose no more than 10 points in dense forest, and
+  it lost 10.6 (standard error 0.8).
+- Inside the training range almost nothing matters. The learned policy loses 1.7 points
+  with everything at the middle strength. It breaks at 80 ms of motor lag (55%) and
+  strong wind (88%).
+- In dense forest the losses stack. At the middle strength, alone: wind 20.4 points, motor
+  lag 12.4, sensor refresh 5.8, sensor range 2.2, extra mass 0.7. Together: 40.6.
+- Predicted and wrong: that sensor range would cost the most. Halving it costs 2 points.
+- Predicted and wrong: that the learned policy would be more brittle than the classical
+  pilot. The classical pilot loses 24 points in range at the middle strength where the
+  learned policy loses 1.7, and completes no flights at 80 ms of motor lag. Wind is the
+  exception.
+- Choosing the snapshot still gains 14.2 points in dense forest at the low strength and
+  nothing at the middle strength.
+- Found afterwards: tolerance of motor lag varies between snapshots from 8% to 97%, and
+  the snapshots chosen for dense forest are 33 points worse at it than the last snapshots
+  of the same runs.
+
+```bash
+python scripts/realism.py              # fly every pilot under every condition
+python scripts/realism_posthoc.py      # the follow-up checks
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -485,7 +579,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf` and `m13_blocked_training.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf` and `m14_realism.pdf`.
 
 ## Quickstart
 
@@ -498,7 +592,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 67 tests (7 need the C++ library built)
+pytest                                                    # 75 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -546,6 +640,7 @@ scripts/
   compare.py     plot the policy and both classical pilots flying the same forests
   view.py        3D viewer
   demo.py        milestone 1 demo: hand-written controller on a fixed route
+  demo_blocked.py  animate two policies flying one forest with the same blocked beams
   census.py      train the same recipe with many seeds and measure the spread (resumable)
   assurance.py   run-time assurance experiment: brake monitor tuning and the ensemble test
   assurance_posthoc.py  follow-up check on whether disagreement warns of failure
@@ -560,6 +655,8 @@ scripts/
   staged_posthoc.py  follow-up checks on the staged selection result
   blocked_training.py  ten runs trained with blocked beams, compared with the staged runs
   blocked_training_posthoc.py  follow-up checks on the blocked-beam training result
+  realism.py     the finished policies in a harsher simulator, no retraining
+  realism_posthoc.py  follow-up checks on the realism result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -578,11 +675,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m13_blocked_training.pdf          prose walkthrough of each milestone
-  prereg_m4.md, m5, m7, m8, m9, m10, m11, m12, m13       hypotheses written before the runs
+  m1_simulator.pdf ... m14_realism.pdf                   prose walkthrough of each milestone
+  prereg_m4.md, m5, m7, m8, m9, m10, m11, m12, m13, m14  hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           67 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           75 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -598,13 +695,13 @@ tests/           67 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Dead beams. Nothing tried so far has moved them: fault training, longer training,
-   selection, and blocked-beam training. Let the policy see that a beam is unreliable (a
-   health flag per beam, or memory) and train with dead beams again.
-2. Test the blocked-beam policies on visible faults further from the training family: a
-   block in the middle of the fan, longer readings, readings that change during a flight.
-3. Find out why blocked-beam training helped in dense forest. One guess is exposure to
-   very short readings that sparse training forests rarely produce.
-4. Make the simulator more realistic (motor lag, sensor noise, shorter and slower range
-   sensing, wind), fly the existing policies in it unchanged, then retrain.
+1. Train with wind and motor lag varied from flight to flight, and put both in the
+   validation set. The realism test showed these two take most of the dense-forest result,
+   and earlier milestones showed that a disturbance the policy can sense can be trained in
+   and that a validation set protects against what it contains.
+2. Measure a real vehicle's motor response and sensor timing, so the strengths in the
+   realism test stop being guesses.
+3. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
+   unreliable (a health flag per beam, or memory) and train with dead beams again.
+4. Test the blocked-beam policies on visible faults further from the training family.
 5. Fly the classical pilot against a real autopilot stack in software-in-the-loop.
