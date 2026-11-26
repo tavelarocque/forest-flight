@@ -973,12 +973,49 @@ def m13_conditions() -> None:
     plt.close(fig)
 
 
+def m14_ladder() -> None:
+    """Success against the strength of each realism effect, in range and in dense forest."""
+    try:
+        import realism as m14
+        score, _ = m14.tables(ROOT / "results" / "realism")
+        assert len(score[m14.FINAL][m14.DENSE][m14.IDEAL]) > 1
+    except (FileNotFoundError, KeyError, AssertionError):
+        print("  (no realism results yet, skipping m14_ladder)")
+        return
+    columns = list(m14.FACTORS) + ["everything together"]
+    fig, axes = plt.subplots(2, len(columns), figsize=(10.4, 4.7), sharey=True)
+    styles = [(m14.FINAL, GREEN, "o", "blocked-trained, chosen"), (m14.BEFORE, "grey", "s", "trained as before, chosen"),
+              (m14.CLASSICAL, ORANGE, "^", "classical pilot")]
+    for row, d in enumerate(m14.DENSITIES):
+        for col, name in enumerate(columns):
+            ax = axes[row, col]
+            conditions = [m14.IDEAL] + [m14.everything(k) if name == "everything together" else m14.single(name, k) for k in range(3)]
+            for group, colour, marker, label in styles:
+                values = [score[group][d][c].mean() for c in conditions]
+                ax.plot(range(4), values, color=colour, marker=marker, ms=3.5, lw=1.4, label=label)
+            ax.set_xticks(range(4))
+            ticks = ["ideal", "low", "middle", "high"] if name == "everything together" else ["ideal"] + [t.replace(" of weight", "").replace(" a second", "/s") for t in m14.FACTORS[name][2]]
+            ax.set_xticklabels(ticks, fontsize=6.3, rotation=30)
+            ax.set_ylim(-3, 103)
+            ax.grid(alpha=0.25)
+            if row == 0:
+                ax.set_title(name, fontsize=8.5)
+            if col == 0:
+                ax.set_ylabel(f"success (%)\n{d}", fontsize=8)
+            ax.tick_params(axis="y", labelsize=7)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, fontsize=8, ncol=3, loc="lower center", frameon=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(FIG / "m14_ladder.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder):
         make()
         print("made", make.__name__)
