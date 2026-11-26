@@ -1,0 +1,54 @@
+sensor fault in training: blocked_edge
+  100,000 steps  reward  -11.51  success   0.0%  episode   144 steps    7522 steps/s
+  200,000 steps  reward   -8.38  success  10.0%  episode   252 steps    7199 steps/s
+  300,000 steps  reward   -0.48  success  58.0%  episode   388 steps    7191 steps/s
+  400,000 steps  reward    4.23  success  73.0%  episode   273 steps    7076 steps/s
+  500,000 steps  reward    8.89  success  87.0%  episode   268 steps    6773 steps/s
+  600,000 steps  reward    8.05  success  87.0%  episode   223 steps    6030 steps/s
+  700,000 steps  reward    9.49  success  89.0%  episode   241 steps    4679 steps/s
+  800,000 steps  reward    8.43  success  82.0%  episode   231 steps    3986 steps/s
+  900,000 steps  reward    9.77  success  90.0%  episode   226 steps    3767 steps/s
+1,000,000 steps  reward   10.27  success  92.0%  episode   207 steps    3491 steps/s
+1,100,000 steps  reward   11.83  success  99.0%  episode   207 steps    3293 steps/s
+1,200,000 steps  reward   11.99  success  99.0%  episode   200 steps    3208 steps/s
+1,300,000 steps  reward   12.18  success  98.0%  episode   202 steps    3034 steps/s
+1,400,000 steps  reward   12.27  success 100.0%  episode   197 steps    2779 steps/s
+1,500,000 steps  reward   13.08  success  99.0%  episode   210 steps    2699 steps/s
+1,600,000 steps  reward   12.36  success  97.0%  episode   191 steps    2635 steps/s
+1,700,000 steps  reward   13.58  success 100.0%  episode   206 steps    2591 steps/s
+1,800,000 steps  reward   13.24  success 100.0%  episode   192 steps    2580 steps/s
+1,900,000 steps  reward   13.04  success 100.0%  episode   188 steps    2540 steps/s
+2,000,000 steps  reward   13.20  success 100.0%  episode   192 steps    2514 steps/s
+2,100,000 steps  reward   13.20  success 100.0%  episode   188 steps    2506 steps/s
+2,200,000 steps  reward   13.18  success 100.0%  episode   188 steps    2484 steps/s
+2,300,000 steps  reward   13.49  success  99.0%  episode   193 steps    2471 steps/s
+2,400,000 steps  reward   13.61  success 100.0%  episode   197 steps    2472 steps/s
+2,500,000 steps  reward   13.56  success 100.0%  episode   191 steps    2461 steps/s
+2,600,000 steps  reward   13.77  success  99.0%  episode   203 steps    2448 steps/s
+2,700,000 steps  reward   13.64  success  99.0%  episode   198 steps    2434 steps/s
+2,800,000 steps  reward   13.31  success  98.0%  episode   190 steps    2403 steps/s
+2,900,000 steps  reward   13.65  success  99.0%  episode   199 steps    2349 steps/s
+3,000,000 steps  reward   12.96  success  97.0%  episode   190 steps    2330 steps/s
+3,100,000 steps  reward   11.88  success  93.0%  episode   193 steps    2330 steps/s
+3,200,000 steps  reward   12.08  success  93.0%  episode   192 steps    2297 steps/s
+3,300,000 steps  reward   12.14  success  92.0%  episode   199 steps    2259 steps/s
+3,400,000 steps  reward   12.96  success  97.0%  episode   193 steps    2217 steps/s
+3,500,000 steps  reward   13.49  success  97.0%  episode   215 steps    2190 steps/s
+3,600,000 steps  reward   13.37  success  97.0%  episode   209 steps    2177 steps/s
+3,700,000 steps  reward   12.99  success  94.0%  episode   231 steps    2160 steps/s
+3,800,000 steps  reward   12.69  success  95.0%  episode   212 steps    2149 steps/s
+3,900,000 steps  reward   12.53  success  95.0%  episode   211 steps    2155 steps/s
+4,000,000 steps  reward   13.19  success  93.0%  episode   233 steps    2185 steps/s
+4,100,000 steps  reward   13.75  success  99.0%  episode   217 steps    2221 steps/s
+4,200,000 steps  reward   13.75  success 100.0%  episode   202 steps    2255 steps/s
+4,300,000 steps  reward   12.25  success  87.0%  episode   257 steps    2283 steps/s
+4,400,000 steps  reward   13.24  success  95.0%  episode   224 steps    2309 steps/s
+4,500,000 steps  reward   12.38  success  92.0%  episode   226 steps    2338 steps/s
+4,600,000 steps  reward   12.79  success  94.0%  episode   224 steps    2369 steps/s
+4,700,000 steps  reward   12.99  success  98.0%  episode   207 steps    2402 steps/s
+4,800,000 steps  reward   13.13  success  97.0%  episode   200 steps    2431 steps/s
+4,900,000 steps  reward   12.03  success  94.0%  episode   204 steps    2455 steps/s
+5,000,000 steps  reward   12.87  success  97.0%  episode   210 steps    2481 steps/s
+5,100,000 steps  reward   13.09  success  96.0%  episode   216 steps    2485 steps/s
+5,200,000 steps  reward   13.41  success  97.0%  episode   213 steps    2466 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/blocked_training/run_3000/policy.zip

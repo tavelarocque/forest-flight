@@ -865,12 +865,120 @@ def m12_rules() -> None:
     plt.close(fig)
 
 
+def _blocked_training_tables():
+    try:
+        import blocked_training as m13
+        import blocked_training_posthoc as post
+        arms, _, _ = post.load()
+    except (FileNotFoundError, KeyError, ValueError):
+        return None
+    if arms[m13.BASELINE] is None or arms[m13.TRAINED] is None:
+        return None
+    return arms, m13
+
+
+def m13_grids() -> None:
+    """Every snapshot of both arms: which blocked sensors it copes with, and its dense-forest score."""
+    from matplotlib.patches import Patch
+
+    tables = _blocked_training_tables()
+    if tables is None:
+        print("  (no blocked-beam training results yet, skipping m13_grids)")
+        return
+    arms, m13 = tables
+    colours = ["#e6e6e6", "#f4b183", "#9dc3e6", "#70ad47"]
+    fig, axes = plt.subplots(2, 1, figsize=(9.6, 8.0))
+    for ax, (arm, title) in zip(axes, ((m13.BASELINE, "Trained as before (the milestone 12 runs)"),
+                                       (m13.TRAINED, "Trained with blocked beams on half the flights"))):
+        data = arms[arm]
+        seeds, n_snap, test = data["seeds"], data["n_snap"], data["test"]
+        state = (test[m13.LEFT] >= 90).astype(int) + 2 * (test[m13.RIGHT] >= 90).astype(int)
+        picks = m13.choose(data["val"], n_snap)["Staged, both checks"]
+        for i in range(len(seeds)):
+            for k in range(n_snap):
+                ax.add_patch(plt.Rectangle((k - 0.5, i - 0.5), 1, 1, color=colours[state[i, k]], ec="white", lw=1.2))
+                ax.text(k, i + 0.08, f"{test[m13.DENSE][i, k]:.0f}", ha="center", va="center", fontsize=6.3, color="#222222")
+            ax.add_patch(plt.Rectangle((picks[i] - 0.46, i - 0.46), 0.92, 0.92, fill=False, ec="k", lw=1.8, zorder=4))
+        ax.set_xlim(-0.5, n_snap - 0.5)
+        ax.set_ylim(len(seeds) - 0.5, -0.5)
+        ax.set_xticks(range(n_snap))
+        ax.set_xticklabels(range(1, n_snap + 1), fontsize=7.5)
+        ax.set_yticks(range(len(seeds)))
+        ax.set_yticklabels([f"run {s}" for s in seeds], fontsize=8)
+        ax.set_title(title, fontsize=9.5, loc="left")
+        for side in ("top", "right", "left", "bottom"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(length=0)
+    axes[1].set_xlabel("snapshot (one every 260,000 training steps)", fontsize=9)
+    handles = [Patch(color=colours[3], label="copes with left and with right blocked"), Patch(color=colours[1], label="left only"),
+               Patch(color=colours[2], label="right only"), Patch(color=colours[0], label="neither"),
+               plt.Line2D([], [], marker="s", mfc="none", mec="k", mew=1.8, ls="", ms=8, label="kept by the staged rule")]
+    fig.legend(handles=handles, fontsize=7.8, ncol=5, loc="upper center", bbox_to_anchor=(0.5, 0.995), frameon=False,
+               columnspacing=1.2, handletextpad=0.4)
+    fig.tight_layout(rect=(0, 0, 1, 0.965))
+    fig.savefig(FIG / "m13_grids.png", dpi=150)
+    plt.close(fig)
+
+
+def m13_conditions() -> None:
+    """Left: a typical mature snapshot of each arm on every test condition. Right: the snapshot that would be shipped."""
+    tables = _blocked_training_tables()
+    if tables is None:
+        print("  (no blocked-beam training results yet, skipping m13_conditions)")
+        return
+    arms, m13 = tables
+    labels = {m13.DENSE: "density\n0.80", m13.LEFT: "left 5\nblocked", m13.RIGHT: "right 5\nblocked", m13.BOTH: "both edges\nblocked",
+              m13.HALF: "left half\ndead", m13.IN_RANGE: "density 0.15\nno fault"}
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.6, 3.9), gridspec_kw={"width_ratios": [1.25, 1]})
+    x = np.arange(len(m13.TARGETS))
+    for arm, colour, shift, label in ((m13.BASELINE, "grey", -0.2, "trained as before"), (m13.TRAINED, GREEN, 0.2, "trained with blocked beams")):
+        data = arms[arm]
+        mature = np.arange(data["n_snap"]) + 1 >= 0.4 * data["n_snap"]
+        per_run = np.array([data["test"][t][:, mature].mean(axis=1) for t in m13.TARGETS])
+        means, errs = per_run.mean(axis=1), per_run.std(axis=1, ddof=1) / np.sqrt(per_run.shape[1])
+        left.bar(x + shift, means, 0.4, yerr=errs, color=colour, label=label, error_kw={"lw": 1, "capsize": 2})
+        for xi, v, e in zip(x, means, errs):
+            left.text(xi + shift, v + e + 2.0, f"{v:.0f}", ha="center", fontsize=7.5)
+    left.set_xticks(x)
+    left.set_xticklabels([labels[t] for t in m13.TARGETS], fontsize=7.8)
+    left.set_ylim(0, 118)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success (%)")
+    left.set_title("A typical mature snapshot", fontsize=9.5)
+    left.legend(fontsize=7.5, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.36), frameon=False)
+    left.grid(axis="y", alpha=0.25)
+
+    shown = [m13.DENSE, m13.LEFT, m13.BOTH]
+    options = [(m13.BASELINE, "Last snapshot", "as before,\nlast snapshot", "#bfbfbf"),
+               (m13.BASELINE, "Best at density 0.50", "as before,\nchosen", "grey"),
+               (m13.TRAINED, "Last snapshot", "blocked beams,\nlast snapshot", "#a9d18e"),
+               (m13.TRAINED, "Staged, both checks", "blocked beams,\nchosen", GREEN)]
+    xs = np.arange(len(shown))
+    for j, (arm, rule, label, colour) in enumerate(options):
+        data = arms[arm]
+        pick = m13.choose(data["val"], data["n_snap"])[rule]
+        values = [data["test"][t][np.arange(len(pick)), pick].mean() for t in shown]
+        right.bar(xs + (j - 1.5) * 0.2, values, 0.2, color=colour, label=label.replace("\n", " "))
+        for xi, v in zip(xs, values):
+            right.text(xi + (j - 1.5) * 0.2, v + 1.5, f"{v:.0f}", ha="center", fontsize=7)
+    right.set_xticks(xs)
+    right.set_xticklabels([labels[t].replace("\n", " ") for t in shown], fontsize=8)
+    right.set_ylim(0, 118)
+    right.set_yticks(range(0, 101, 20))
+    right.set_title("The snapshot each approach would ship", fontsize=9.5)
+    right.legend(fontsize=7, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.36), frameon=False)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m13_conditions.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions):
         make()
         print("made", make.__name__)

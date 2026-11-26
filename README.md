@@ -424,6 +424,51 @@ python scripts/staged.py              # train ten runs, fly every snapshot, scor
 python scripts/staged_posthoc.py      # the follow-up checks
 ```
 
+## Training with blocked beams
+
+A change to training, after the previous section showed that selection cannot supply a
+skill a run never learned. Ten new runs (seeds 3000 to 3900) are identical to the previous
+ten except that on half the training flights 3 to 7 beams at one edge of the fan are stuck
+on a reading between 0.1 and 0.3 m. Both groups fly the same forests, plus one fault no run
+trains on: both edges blocked at once. Hypotheses are in `docs/prereg_m13.md`, committed
+before the run. Tables are in `results/blocked_training/` and the walkthrough is
+`docs/m13_blocked_training.pdf`.
+
+| What is shipped | Density 0.80 | Left blocked | Right blocked | Both edges blocked | Left half dead | In range |
+| --- | --- | --- | --- | --- | --- | --- |
+| Trained as before, last snapshot | 61.0% | 61.2% | 76.0% | 31.1% | 87.8% | 99.3% |
+| Trained as before, chosen | 81.9% | 61.0% | 76.7% | 18.4% | 86.3% | 99.8% |
+| Blocked beams, last snapshot | 72.0% | 98.5% | 98.9% | 90.5% | 87.2% | 99.2% |
+| Blocked beams, chosen | 87.7% | 99.6% | 99.8% | 99.7% | 88.5% | 99.7% |
+
+- All eight predictions held.
+- The training took in every run: 98% of mature snapshots cope with a blocked sensor on
+  each side, against 20%, and all ten runs have snapshots that pass both checks, against
+  six.
+- It carried over to the fault no run trained on. With both edges blocked a typical mature
+  snapshot succeeds in 96.3% of flights, against 29.3%.
+- It did nothing for dead beams (+1.8 points, standard error 2.8), as predicted. A dead
+  beam reads like open air and cannot be told apart in a single reading. A blocked beam
+  can.
+- It cost nothing in the training range. In dense forest it was predicted to cost up to 6
+  points and instead a typical mature snapshot gained 11.0 (75.8% against 64.8%), with
+  crashes down from 34% to 23% of flights. That gain was not predicted, is unlikely to be
+  batch noise (86 of 20,000 random splits of the twenty runs), and is unexplained.
+- Dense-forest skill still drifts inside a run (38 points across mature snapshots), so
+  choosing the snapshot still matters: +15.7 points over the last snapshot. Across three
+  experiments that is thirty runs, a mean gain of 16.0 points, better in 27, the same in
+  2, worse in 1.
+- The blocked-sensor checks never changed a choice. With the skill trained in, they are a
+  confirmation that costs 100 flights per snapshot.
+- Limits: the left and right faults are inside the training family, the both-edges fault
+  is a close relative, and blocks in the middle of the fan or readings that change were
+  not tested.
+
+```bash
+python scripts/blocked_training.py              # train ten runs, fly every snapshot, compare the arms
+python scripts/blocked_training_posthoc.py      # the follow-up checks
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -440,7 +485,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf` and `m12_staged.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf` and `m13_blocked_training.pdf`.
 
 ## Quickstart
 
@@ -453,7 +498,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 64 tests (7 need the C++ library built)
+pytest                                                    # 67 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -513,6 +558,8 @@ scripts/
   fault_validation_posthoc.py  follow-up checks on the fault validation result
   staged.py      ten new runs of twenty snapshots, and a two-stage rule for choosing one
   staged_posthoc.py  follow-up checks on the staged selection result
+  blocked_training.py  ten runs trained with blocked beams, compared with the staged runs
+  blocked_training_posthoc.py  follow-up checks on the blocked-beam training result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -525,16 +572,17 @@ policies/
   retrain/        ten fault-trained policies, and the selection policies at 2x and 3x training
   checkpoints/    ten runs of ten snapshots each
   staged/         ten more runs of twenty snapshots each
-                  (snapshot files are left out of git, about 170 MB. The scripts rebuild
+  blocked_training/  ten runs of twenty snapshots trained with blocked beams
+                  (snapshot files are left out of git, about 280 MB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m12_staged.pdf                    prose walkthrough of each milestone
-  prereg_m4.md, m5, m7, m8, m9, m10, m11, m12            hypotheses written before the runs
+  m1_simulator.pdf ... m13_blocked_training.pdf          prose walkthrough of each milestone
+  prereg_m4.md, m5, m7, m8, m9, m10, m11, m12, m13       hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           64 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           67 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -550,15 +598,13 @@ tests/           64 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Change what a run can learn about a blocked sensor, so that every run produces
-   snapshots that cope on both sides: blocked beams on both sides during training, or a
-   way for the policy to see that a beam is unreliable (a health flag per beam, or
-   memory). Selection found the right snapshot whenever one existed. In four runs of ten
-   none did.
-2. Test the staged rule across runs instead of inside one, with a fallback on the
-   dense-forest score, pre-registered.
-3. Test patience stopping on the plain density score as a pre-registered rule. Run
-   afterwards on existing data it saved 22% of the training at no cost.
+1. Dead beams. Nothing tried so far has moved them: fault training, longer training,
+   selection, and blocked-beam training. Let the policy see that a beam is unreliable (a
+   health flag per beam, or memory) and train with dead beams again.
+2. Test the blocked-beam policies on visible faults further from the training family: a
+   block in the middle of the fan, longer readings, readings that change during a flight.
+3. Find out why blocked-beam training helped in dense forest. One guess is exposure to
+   very short readings that sparse training forests rarely produce.
 4. Make the simulator more realistic (motor lag, sensor noise, shorter and slower range
    sensing, wind), fly the existing policies in it unchanged, then retrain.
 5. Fly the classical pilot against a real autopilot stack in software-in-the-loop.
