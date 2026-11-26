@@ -62,7 +62,8 @@ class ForestFlightEnv(gym.Env):
         range_dropout: float = 0.0,
         fault: str | None = None,
         fault_prob: float = 0.5,
-        motor_lag: float = 0.0,
+        motor_lag: float | tuple[float, float] = 0.0,
+        action_history: int = 1,
         range_hold: int = 1,
         range_limit: float | None = None,
         wind: float = 0.0,
@@ -94,7 +95,10 @@ class ForestFlightEnv(gym.Env):
         Five ways the simulator can be made less kind. All are off by default, and with
         the defaults a flight is exactly what it was before they existed:
         motor_lag: time constant in seconds of a first-order lag between the thrust a
-            rotor is asked for and the thrust it gives.
+            rotor is asked for and the thrust it gives. A (low, high) pair draws a new
+            value for every flight, which is how a policy is trained to cope with it.
+        action_history: how many of its own past commands the policy is shown. The
+            default of 1 is the last command only, as it always was.
         range_hold: the range sensor refreshes once every this many control steps and
             repeats its last reading in between. 3 is about 17 readings a second.
         range_limit: metres. A beam whose target is farther than this returns nothing.
@@ -115,9 +119,15 @@ class ForestFlightEnv(gym.Env):
         assert fault in FAULTS, f"unknown fault {fault!r}"
         self.fault = fault
         self.fault_prob = fault_prob
-        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0
+        self._lag_range = tuple(float(x) for x in motor_lag) if isinstance(motor_lag, (tuple, list)) else None
+        if self._lag_range is not None:
+            assert len(self._lag_range) == 2 and 0.0 < self._lag_range[0] <= self._lag_range[1]
+            motor_lag = self._lag_range[0]
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and action_history >= 1
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
         self.wind, self.mass_error = float(wind), float(mass_error)
+        self.action_history = int(action_history)
+        self._past = np.zeros((self.action_history, 4))
         self._lag_alpha = params.timestep / self.motor_lag if self.motor_lag > 0.0 else 0.0
         self._motor = [params.hover_thrust] * 4
         self._held: np.ndarray | None = None
@@ -138,7 +148,7 @@ class ForestFlightEnv(gym.Env):
         self._mixer_rows = [tuple(float(v) for v in row) for row in np.linalg.inv(params.mixer())]
         self._weight = params.mass * GRAVITY
 
-        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4
+        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (4,), np.float32)
 
@@ -189,6 +199,11 @@ class ForestFlightEnv(gym.Env):
         self.sim.reset(pos=START, yaw=yaw)
         self._motor = [self.params.hover_thrust] * 4
         self._held = None
+        self._past[:] = 0.0
+        if self._lag_range is not None:
+            # Its own random stream, so drawing a lag changes nothing else about the flight.
+            self.motor_lag = float(np.random.default_rng(self.forest_seed + 104729).uniform(*self._lag_range))
+            self._lag_alpha = self.params.timestep / self.motor_lag
         if self.wind > 0.0:
             # Its own random stream, set by the forest, so every pilot meets the same wind.
             self._wind_rng = np.random.default_rng(self.forest_seed + 7919)
@@ -310,6 +325,9 @@ class ForestFlightEnv(gym.Env):
 
         self._prev_dist = dist
         self._prev_action = action
+        if self.action_history > 1:
+            self._past[1:] = self._past[:-1]
+        self._past[0] = action
         terminated = bool(success or crashed or out)
         truncated = bool(not terminated and self._steps >= self.max_steps)
         info = {
@@ -418,6 +436,6 @@ class ForestFlightEnv(gym.Env):
                 rot.T @ (to_goal / max(dist, 1e-6)),  # direction to the goal, body frame
                 [min(dist, 10.0) / 10.0],  # distance to the goal
                 ranges / self.params.beam_range,  # the range beams
-                self._prev_action,  # the last command, so the policy can be smooth
+                self._past.ravel(),  # its own last commands, newest first, so the policy can be smooth
             ]
         ).astype(np.float32)

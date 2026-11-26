@@ -94,3 +94,37 @@ def test_realism_options_do_not_change_the_forest_or_the_start():
     harsh.reset(seed=6, options={"forest_seed": 6})
     assert plain.sim.trees == harsh.sim.trees and np.array_equal(plain.goal, harsh.goal)
     assert np.array_equal(plain.sim.pos, harsh.sim.pos)
+
+
+def test_a_motor_lag_range_draws_one_value_per_forest_and_changes_nothing_else():
+    env, plain = ForestFlightEnv(density=0.5, motor_lag=(0.03, 0.09)), ForestFlightEnv(density=0.5)
+    lags = []
+    for seed in range(60):
+        env.reset(seed=seed, options={"forest_seed": seed})
+        lags.append(env.motor_lag)
+        assert abs(env._lag_alpha - env.params.timestep / env.motor_lag) < 1e-15
+    assert 0.03 <= min(lags) < 0.035 and 0.085 < max(lags) <= 0.09 and len(set(lags)) == 60
+    env.reset(seed=7, options={"forest_seed": 7})
+    plain.reset(seed=7, options={"forest_seed": 7})
+    assert env.motor_lag == lags[7]  # the same forest always has the same lag
+    assert env.sim.trees == plain.sim.trees and np.array_equal(env.goal, plain.goal)
+    assert not env._blocked.any() and env.density == plain.density
+
+
+def test_action_history_shows_the_policy_its_last_commands_newest_first():
+    env = ForestFlightEnv(density=0.0, action_history=3)
+    short = ForestFlightEnv(density=0.0)
+    obs, _ = env.reset(seed=1, options={"forest_seed": 1})
+    first, _ = short.reset(seed=1, options={"forest_seed": 1})
+    assert obs.shape == (first.shape[0] + 8,) and env.observation_space.shape == obs.shape
+    assert not obs[-12:].any()  # nothing has been commanded yet
+    a, b, c, d = (np.array([0.1 * k, 0.01 * k, -0.02 * k, 0.03 * k]) for k in (1, 2, 3, 4))
+    for act in (a, b, c):
+        obs = env.step(act)[0]
+        first = short.step(act)[0]
+    assert np.allclose(obs[-12:], np.concatenate([c, b, a]))
+    assert np.array_equal(obs[:-8], first)  # everything else, and the newest command, is what the short version sees
+    obs = env.step(d)[0]
+    assert np.allclose(obs[-12:], np.concatenate([d, c, b]))  # the oldest has dropped off
+    obs, _ = env.reset(seed=2, options={"forest_seed": 2})
+    assert not obs[-12:].any()  # a new flight starts with an empty history
