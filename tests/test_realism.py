@@ -1,0 +1,96 @@
+"""The five ways the simulator can be made less kind each do what they say, and nothing else."""
+import numpy as np
+
+from forest_flight.env import ForestFlightEnv
+
+HOVER = np.zeros(4)
+
+
+def fly(env, steps, action=HOVER, seed=3):
+    env.reset(seed=seed, options={"forest_seed": seed})
+    for _ in range(steps):
+        env.step(action)
+    return env
+
+
+def test_motor_lag_follows_a_first_order_response():
+    env = ForestFlightEnv(density=0.0, motor_lag=0.05)
+    env.reset(seed=1, options={"forest_seed": 1})
+    start = env._motor[0]
+    env.step(np.array([0.5, 0.0, 0.0, 0.0]))  # ask for 1.5 times the weight, for one control step of 20 ms
+    target = 1.5 * env._weight / 4
+    reached = (env._motor[0] - start) / (target - start)
+    assert abs(reached - (1 - np.exp(-0.02 / 0.05))) < 0.02  # 33% of the way after 0.4 time constants
+    for _ in range(9):
+        env.step(np.array([0.5, 0.0, 0.0, 0.0]))
+    assert (env._motor[0] - start) / (target - start) > 0.97  # settled after four time constants
+    assert ForestFlightEnv(density=0.0)._lag_alpha == 0.0
+
+
+def test_motor_lag_slows_the_climb():
+    up = np.array([0.5, 0.0, 0.0, 0.0])
+    crisp = fly(ForestFlightEnv(density=0.0), 5, up).sim.vel[2]
+    lagged = fly(ForestFlightEnv(density=0.0, motor_lag=0.08), 5, up).sim.vel[2]
+    assert 0.0 < lagged < 0.8 * crisp
+
+
+def test_held_range_readings_refresh_only_every_few_steps():
+    env = ForestFlightEnv(density=0.5, range_hold=3)
+    env.reset(seed=4, options={"forest_seed": 4})
+    forward = np.array([0.05, 0.0, 0.3, 0.0])
+    readings = []
+    for _ in range(9):
+        env.step(forward)
+        readings.append(env.sense().copy())
+    # after steps 1 and 2 the sensor still shows what it saw at step 0, and so on in blocks of three
+    assert np.array_equal(readings[0], readings[1])
+    assert np.array_equal(readings[2], readings[3]) and np.array_equal(readings[3], readings[4])
+    assert not np.array_equal(readings[1], readings[2])
+    assert not np.array_equal(readings[4], readings[5])
+    env.step(forward)  # one step past a refresh
+    assert not np.array_equal(env.sim.ranges, env.sense())  # the world has moved on, the reading has not
+
+
+def test_range_limit_turns_far_targets_into_nothing():
+    env = ForestFlightEnv(density=0.5, range_limit=2.0)
+    env.reset(seed=4, options={"forest_seed": 4})
+    truth, seen = env.sim.ranges, env.sense()
+    far = truth > 2.0
+    assert far.any() and (~far).any()
+    assert np.all(seen[far] == env.params.beam_range) and np.array_equal(seen[~far], truth[~far])
+
+
+def test_wind_pushes_the_vehicle_and_is_fixed_by_the_forest():
+    calm = fly(ForestFlightEnv(density=0.0), 50).sim.pos
+    windy = fly(ForestFlightEnv(density=0.0, wind=0.1), 50).sim.pos
+    again = fly(ForestFlightEnv(density=0.0, wind=0.1), 50).sim.pos
+    other = fly(ForestFlightEnv(density=0.0, wind=0.1), 50, seed=8).sim.pos
+    drift = np.linalg.norm(windy[:2] - calm[:2])
+    assert 0.2 < drift < 1.5  # a tenth of the weight for one second moves it about half a metre
+    assert np.array_equal(windy, again)
+    assert np.linalg.norm(other[:2] - windy[:2]) > 0.05  # another forest, another wind
+    assert abs(windy[2] - calm[2]) < 0.02  # the wind is horizontal
+
+
+def test_wind_stops_when_it_is_switched_off_again():
+    env = ForestFlightEnv(density=0.0, wind=0.2)
+    fly(env, 10)
+    env.wind = 0.0
+    env.reset(seed=3, options={"forest_seed": 3})
+    assert not env.sim.data.xfrc_applied.any()
+
+
+def test_a_heavier_vehicle_sinks_under_hover_thrust():
+    level = fly(ForestFlightEnv(density=0.0), 25).sim.vel[2]
+    heavy = fly(ForestFlightEnv(density=0.0, mass_error=0.2), 25).sim.vel[2]
+    expected = -9.81 * (1 - 1 / 1.2) * 0.5  # half a second of the missing sixth of the thrust
+    assert abs(level) < 0.02
+    assert abs(heavy - expected) < 0.08
+
+
+def test_realism_options_do_not_change_the_forest_or_the_start():
+    plain, harsh = ForestFlightEnv(density=0.5), ForestFlightEnv(density=0.5, motor_lag=0.04, range_hold=3, wind=0.1, mass_error=0.1)
+    plain.reset(seed=6, options={"forest_seed": 6})
+    harsh.reset(seed=6, options={"forest_seed": 6})
+    assert plain.sim.trees == harsh.sim.trees and np.array_equal(plain.goal, harsh.goal)
+    assert np.array_equal(plain.sim.pos, harsh.sim.pos)

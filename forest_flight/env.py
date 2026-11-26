@@ -35,6 +35,7 @@ FAULTS = (None, "centre5", "left_half", "right_half", "random5", "random", "froz
           "blocked_right5", "blocked_both5", "blocked_edge")
 FROZEN_ONSET = 1.0  # s into the flight at which a "frozen" fault begins
 BLOCKED_READING = 0.2  # m reported by a "blocked" beam, whatever is really there
+GUST_SECONDS = 1.0  # how quickly a gust fades
 
 R_PROGRESS = 1.0  # per metre of distance closed
 R_SUCCESS = 5.0
@@ -61,6 +62,11 @@ class ForestFlightEnv(gym.Env):
         range_dropout: float = 0.0,
         fault: str | None = None,
         fault_prob: float = 0.5,
+        motor_lag: float = 0.0,
+        range_hold: int = 1,
+        range_limit: float | None = None,
+        wind: float = 0.0,
+        mass_error: float = 0.0,
         params: QuadParams = QuadParams(),
     ):
         """density: trees per square metre (0 is an empty field). A (low, high) pair
@@ -85,6 +91,16 @@ class ForestFlightEnv(gym.Env):
             "blocked_edge"    with probability fault_prob the flight has 3 to 7 beams at the
                               left or the right edge of the fan stuck on one reading
                               between 0.1 and 0.3 m
+        Five ways the simulator can be made less kind. All are off by default, and with
+        the defaults a flight is exactly what it was before they existed:
+        motor_lag: time constant in seconds of a first-order lag between the thrust a
+            rotor is asked for and the thrust it gives.
+        range_hold: the range sensor refreshes once every this many control steps and
+            repeats its last reading in between. 3 is about 17 readings a second.
+        range_limit: metres. A beam whose target is farther than this returns nothing.
+        wind: a steady horizontal force, as a fraction of the vehicle's weight, in a
+            direction drawn per forest, plus gusts with half that size.
+        mass_error: the vehicle is this fraction heavier than the controller believes.
         """
         super().__init__()
         self.params = params
@@ -99,6 +115,15 @@ class ForestFlightEnv(gym.Env):
         assert fault in FAULTS, f"unknown fault {fault!r}"
         self.fault = fault
         self.fault_prob = fault_prob
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0
+        self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
+        self.wind, self.mass_error = float(wind), float(mass_error)
+        self._lag_alpha = params.timestep / self.motor_lag if self.motor_lag > 0.0 else 0.0
+        self._motor = [params.hover_thrust] * 4
+        self._held: np.ndarray | None = None
+        self._wind_mean = np.zeros(2)
+        self._gust = np.zeros(2)
+        self._wind_rng = np.random.default_rng(0)
         self._dead = np.zeros(params.n_ranges, dtype=bool)
         self._blocked = np.zeros(params.n_ranges, dtype=bool)
         self._blocked_reading = BLOCKED_READING
@@ -156,7 +181,20 @@ class ForestFlightEnv(gym.Env):
         elif self.sim is None or self.sim.trees:
             self.sim = QuadSim(self.params, start=START)  # empty field, reused when possible
         self._built = built
+        if self.mass_error != 0.0:
+            body = self.sim._body
+            self.sim.model.body_mass[body] = self.params.mass * (1.0 + self.mass_error)
+            self.sim.model.body_inertia[body] = np.asarray(self.params.inertia) * (1.0 + self.mass_error)
+            mujoco.mj_setConst(self.sim.model, self.sim.data)
         self.sim.reset(pos=START, yaw=yaw)
+        self._motor = [self.params.hover_thrust] * 4
+        self._held = None
+        if self.wind > 0.0:
+            # Its own random stream, set by the forest, so every pilot meets the same wind.
+            self._wind_rng = np.random.default_rng(self.forest_seed + 7919)
+            direction = self._wind_rng.uniform(0.0, 2.0 * np.pi)
+            self._wind_mean = self.wind * self._weight * np.array([np.cos(direction), np.sin(direction)])
+            self._gust = np.zeros(2)
         self.sim.show_goal(self.goal)
 
         self._prev_action = np.zeros(4)
@@ -169,6 +207,7 @@ class ForestFlightEnv(gym.Env):
         action = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
         thrust = self._weight * (1.0 + action[0])  # 0 to twice the weight, hover at 0
         rate_cmd = action[1:] * MAX_RATES
+        self._blow()
         crashed = self._advance_rates(thrust, rate_cmd)
         return self._finish_step(action, crashed)
 
@@ -186,6 +225,7 @@ class ForestFlightEnv(gym.Env):
         rx, ry, rz = (float(r) for r in rate_cmd)
         rows = self._mixer_rows
         f_max = self.params.max_thrust
+        alpha, motor = self._lag_alpha, self._motor
         for _ in range(self.substeps):
             wx, wy, wz = float(qvel[3]), float(qvel[4]), float(qvel[5])
             tx = kx * (rx - wx) + (wy * jz * wz - wz * jy * wy)
@@ -193,7 +233,11 @@ class ForestFlightEnv(gym.Env):
             tz = kz * (rz - wz) + (wx * jy * wy - wy * jx * wx)
             for i, (m0, m1, m2, m3) in enumerate(rows):
                 f = m0 * thrust + m1 * tx + m2 * ty + m3 * tz
-                ctrl[i] = 0.0 if f < 0.0 else (f_max if f > f_max else f)
+                f = 0.0 if f < 0.0 else (f_max if f > f_max else f)
+                if alpha:
+                    motor[i] += alpha * (f - motor[i])
+                    f = motor[i]
+                ctrl[i] = f
             mujoco.mj_step(model, data)
             if data.ncon and sim.collided:
                 return True
@@ -205,16 +249,32 @@ class ForestFlightEnv(gym.Env):
         pilot(sim) returns four rotor thrusts and is called on every physics step. Used
         to run classical baselines through exactly the same episodes and scoring.
         """
+        self._blow()
         crashed = self._advance(pilot)
         return self._finish_step(np.zeros(4), crashed)
 
     def _advance(self, thrust_fn: Callable[[QuadSim], np.ndarray]) -> bool:
         sim = self.sim
+        alpha, motor, f_max = self._lag_alpha, self._motor, self.params.max_thrust
         for _ in range(self.substeps):
-            sim.step(thrust_fn(sim))
+            thrusts = thrust_fn(sim)
+            if alpha:
+                for i in range(4):
+                    motor[i] += alpha * (min(max(float(thrusts[i]), 0.0), f_max) - motor[i])
+                thrusts = motor
+            sim.step(thrusts)
             if sim.collided:
                 return True
         return False
+
+    def _blow(self) -> None:
+        """Set the wind force for the coming control step: a steady part plus a slowly changing gust."""
+        if self.wind <= 0.0:
+            return
+        dt = self.substeps * self.params.timestep
+        sd = 0.5 * self.wind * self._weight
+        self._gust += -self._gust * dt / GUST_SECONDS + sd * np.sqrt(2.0 * dt / GUST_SECONDS) * self._wind_rng.normal(size=2)
+        self.sim.data.xfrc_applied[self.sim._body, :2] = self._wind_mean + self._gust
 
     def _finish_step(self, action: np.ndarray, crashed: bool):
         self._steps += 1
@@ -270,7 +330,14 @@ class ForestFlightEnv(gym.Env):
         The learned policy and the classical pilots both read the sensor through here, so
         a degraded sensor degrades every pilot the same way.
         """
-        ranges = self.sim.ranges
+        if self.range_hold > 1:
+            if self._held is None or self._steps % self.range_hold == 0:
+                self._held = self.sim.ranges
+            ranges = self._held
+        else:
+            ranges = self.sim.ranges
+        if self.range_limit is not None:
+            ranges = np.where(ranges > self.range_limit, self.params.beam_range, ranges)
         if self.range_noise > 0.0:
             ranges = ranges + self.np_random.normal(0.0, self.range_noise, ranges.shape)
         if self.range_dropout > 0.0:
