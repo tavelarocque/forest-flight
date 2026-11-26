@@ -128,3 +128,19 @@ def test_action_history_shows_the_policy_its_last_commands_newest_first():
     assert np.allclose(obs[-12:], np.concatenate([d, c, b]))  # the oldest has dropped off
     obs, _ = env.reset(seed=2, options={"forest_seed": 2})
     assert not obs[-12:].any()  # a new flight starts with an empty history
+
+
+def test_a_wind_range_draws_one_strength_per_forest_and_calm_flights_stay_calm():
+    env = ForestFlightEnv(density=0.0, wind=(0.0, 0.15))
+    strengths = []
+    for seed in range(60):
+        env.reset(seed=seed, options={"forest_seed": seed})
+        strengths.append(env.wind)
+        assert abs(np.linalg.norm(env._wind_mean) - env.wind * env._weight) < 1e-12
+    assert 0.0 <= min(strengths) < 0.01 and 0.14 < max(strengths) <= 0.15 and len(set(strengths)) == 60
+    env.reset(seed=7, options={"forest_seed": 7})
+    assert env.wind == strengths[7]  # the same forest always has the same wind
+    fixed = ForestFlightEnv(density=0.0, wind=strengths[7])
+    a = fly(env, 40, seed=7).sim.pos
+    b = fly(fixed, 40, seed=7).sim.pos
+    assert np.array_equal(a, b)  # a drawn strength behaves exactly like the same strength set by hand

@@ -66,7 +66,7 @@ class ForestFlightEnv(gym.Env):
         action_history: int = 1,
         range_hold: int = 1,
         range_limit: float | None = None,
-        wind: float = 0.0,
+        wind: float | tuple[float, float] = 0.0,
         mass_error: float = 0.0,
         params: QuadParams = QuadParams(),
     ):
@@ -103,7 +103,8 @@ class ForestFlightEnv(gym.Env):
             repeats its last reading in between. 3 is about 17 readings a second.
         range_limit: metres. A beam whose target is farther than this returns nothing.
         wind: a steady horizontal force, as a fraction of the vehicle's weight, in a
-            direction drawn per forest, plus gusts with half that size.
+            direction drawn per forest, plus gusts with half that size. A (low, high)
+            pair draws a new strength for every flight.
         mass_error: the vehicle is this fraction heavier than the controller believes.
         """
         super().__init__()
@@ -123,6 +124,10 @@ class ForestFlightEnv(gym.Env):
         if self._lag_range is not None:
             assert len(self._lag_range) == 2 and 0.0 < self._lag_range[0] <= self._lag_range[1]
             motor_lag = self._lag_range[0]
+        self._wind_range = tuple(float(x) for x in wind) if isinstance(wind, (tuple, list)) else None
+        if self._wind_range is not None:
+            assert len(self._wind_range) == 2 and 0.0 <= self._wind_range[0] <= self._wind_range[1]
+            wind = self._wind_range[1]
         assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and action_history >= 1
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
         self.wind, self.mass_error = float(wind), float(mass_error)
@@ -204,6 +209,8 @@ class ForestFlightEnv(gym.Env):
             # Its own random stream, so drawing a lag changes nothing else about the flight.
             self.motor_lag = float(np.random.default_rng(self.forest_seed + 104729).uniform(*self._lag_range))
             self._lag_alpha = self.params.timestep / self.motor_lag
+        if self._wind_range is not None:
+            self.wind = float(np.random.default_rng(self.forest_seed + 15485863).uniform(*self._wind_range))
         if self.wind > 0.0:
             # Its own random stream, set by the forest, so every pilot meets the same wind.
             self._wind_rng = np.random.default_rng(self.forest_seed + 7919)

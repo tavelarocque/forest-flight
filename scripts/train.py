@@ -64,6 +64,8 @@ def main() -> None:
                         help='sensor fault during training, e.g. "random" for a new random fault on half the flights')
     parser.add_argument("--motor-lag", type=float, nargs="+", default=[0.0],
                         help="motor time constant in seconds: one value, or a low and high to draw from for each flight")
+    parser.add_argument("--wind", type=float, nargs="+", default=[0.0],
+                        help="wind as a fraction of weight: one value, or a low and high to draw from for each flight")
     parser.add_argument("--action-history", type=int, default=1, help="how many of its past commands the policy is shown")
     parser.add_argument("--single-process", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=0,
@@ -76,14 +78,16 @@ def main() -> None:
     assert len(args.motor_lag) in (1, 2), "--motor-lag takes one value or a low and a high"
     motor_lag = args.motor_lag[0] if len(args.motor_lag) == 1 else tuple(args.motor_lag)
     print(f"sensor fault in training: {args.fault}", flush=True)
-    print(f"motor lag in training: {motor_lag}  past commands shown: {args.action_history}", flush=True)
+    assert len(args.wind) in (1, 2), "--wind takes one value or a low and a high"
+    wind = args.wind[0] if len(args.wind) == 1 else tuple(args.wind)
+    print(f"motor lag in training: {motor_lag}  past commands shown: {args.action_history}  wind: {wind}", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
     venv = make_vec_env(
         ForestFlightEnv,
         n_envs=args.envs,
         seed=args.seed,
         env_kwargs={"density": density, "speed_limit": args.speed_limit, "fault": args.fault,
-                    "motor_lag": motor_lag, "action_history": args.action_history},
+                    "motor_lag": motor_lag, "action_history": args.action_history, "wind": wind},
         vec_env_cls=vec_cls,
     )
 
