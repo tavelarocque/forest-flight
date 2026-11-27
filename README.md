@@ -740,7 +740,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 79 tests (7 need the C++ library built)
+pytest                                                    # 81 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -837,7 +837,7 @@ docs/
   prereg_m4.md, m5, m7 to m17                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           79 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           81 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions

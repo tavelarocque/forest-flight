@@ -144,3 +144,35 @@ def test_a_wind_range_draws_one_strength_per_forest_and_calm_flights_stay_calm()
     a = fly(env, 40, seed=7).sim.pos
     b = fly(fixed, 40, seed=7).sim.pos
     assert np.array_equal(a, b)  # a drawn strength behaves exactly like the same strength set by hand
+
+
+def test_a_velocity_history_holds_the_velocities_before_this_step_and_changes_nothing_else():
+    kw = dict(density=0.3, motor_lag=0.07, wind=0.1, action_history=8)
+    plain, more = ForestFlightEnv(**kw), ForestFlightEnv(**kw, velocity_history=4)
+    a, _ = plain.reset(seed=5, options={"forest_seed": 5})
+    b, _ = more.reset(seed=5, options={"forest_seed": 5})
+    n = len(a)
+    assert len(b) == n + 9 and np.array_equal(b[:n], a) and not b[n:].any()  # starts at rest
+    seen = []
+    rng = np.random.default_rng(0)
+    for _ in range(25):
+        seen.append(b[:3].copy())
+        action = rng.uniform(-0.3, 0.3, 4).astype(np.float32)
+        (a, ra, *_), (b, rb, *_) = plain.step(action), more.step(action)
+        assert np.array_equal(b[:n], a) and ra == rb  # the flight itself is untouched
+        past = b[n:].reshape(3, 3)
+        for j in range(min(3, len(seen))):
+            assert np.array_equal(past[j], seen[-1 - j])  # newest first
+
+
+def test_shown_wind_is_the_force_applied_and_is_zero_in_calm_air():
+    env = ForestFlightEnv(density=0.0, wind=0.1, wind_shown=True)
+    obs, _ = env.reset(seed=3, options={"forest_seed": 3})
+    assert abs(np.linalg.norm(obs[-3:]) - 0.1) < 1e-6  # the steady part, before any gust
+    for _ in range(20):
+        obs, *_ = env.step(np.zeros(4, dtype=np.float32))
+        force = np.append(env._wind_mean + env._gust, 0.0)
+        assert np.allclose(obs[-3:], env.sim.rot.T @ force / env._weight, atol=1e-6)
+    calm = ForestFlightEnv(density=0.0, wind_shown=True)
+    obs, _ = calm.reset(seed=3, options={"forest_seed": 3})
+    assert not obs[-3:].any()

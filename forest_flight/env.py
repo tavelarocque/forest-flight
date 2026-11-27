@@ -64,6 +64,8 @@ class ForestFlightEnv(gym.Env):
         fault_prob: float = 0.5,
         motor_lag: float | tuple[float, float] = 0.0,
         action_history: int = 1,
+        velocity_history: int = 1,
+        wind_shown: bool = False,
         range_hold: int = 1,
         range_limit: float | None = None,
         wind: float | tuple[float, float] = 0.0,
@@ -99,6 +101,13 @@ class ForestFlightEnv(gym.Env):
             value for every flight, which is how a policy is trained to cope with it.
         action_history: how many of its own past commands the policy is shown. The
             default of 1 is the last command only, as it always was.
+        velocity_history: how many of its own velocities the policy is shown, the
+            current one and the ones from the control steps before it. The default of 1
+            is the current velocity only, as it always was. Each is in the frame the
+            vehicle had at that step, which is what an on-board estimator would give.
+        wind_shown: also show the policy the wind force acting on it, in its own frame,
+            as a fraction of weight. No real vehicle has this. It is for measuring how
+            much a policy could gain from knowing the wind exactly.
         range_hold: the range sensor refreshes once every this many control steps and
             repeats its last reading in between. 3 is about 17 readings a second.
         range_limit: metres. A beam whose target is farther than this returns nothing.
@@ -128,11 +137,13 @@ class ForestFlightEnv(gym.Env):
         if self._wind_range is not None:
             assert len(self._wind_range) == 2 and 0.0 <= self._wind_range[0] <= self._wind_range[1]
             wind = self._wind_range[1]
-        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and action_history >= 1
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and action_history >= 1 and velocity_history >= 1
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
         self.wind, self.mass_error = float(wind), float(mass_error)
         self.action_history = int(action_history)
         self._past = np.zeros((self.action_history, 4))
+        self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
+        self._vel_past = np.zeros((self.velocity_history - 1, 3))
         self._lag_alpha = params.timestep / self.motor_lag if self.motor_lag > 0.0 else 0.0
         self._motor = [params.hover_thrust] * 4
         self._held: np.ndarray | None = None
@@ -153,7 +164,7 @@ class ForestFlightEnv(gym.Env):
         self._mixer_rows = [tuple(float(v) for v in row) for row in np.linalg.inv(params.mixer())]
         self._weight = params.mass * GRAVITY
 
-        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history
+        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history + 3 * (self.velocity_history - 1) + 3 * self.wind_shown
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (4,), np.float32)
 
@@ -205,6 +216,7 @@ class ForestFlightEnv(gym.Env):
         self._motor = [self.params.hover_thrust] * 4
         self._held = None
         self._past[:] = 0.0
+        self._vel_past[:] = 0.0  # every flight starts at rest
         if self._lag_range is not None:
             # Its own random stream, so drawing a lag changes nothing else about the flight.
             self.motor_lag = float(np.random.default_rng(self.forest_seed + 104729).uniform(*self._lag_range))
@@ -434,15 +446,22 @@ class ForestFlightEnv(gym.Env):
         dist = float(np.linalg.norm(to_goal))
 
         ranges = self.sense()
+        velocity = rot.T @ sim.vel / 5.0
 
-        return np.concatenate(
-            [
-                rot.T @ sim.vel / 5.0,  # velocity as the vehicle feels it (body frame)
-                -rot[2],  # which way is down, in the body frame: encodes roll and pitch
-                sim.omega / 10.0,  # spin rate
-                rot.T @ (to_goal / max(dist, 1e-6)),  # direction to the goal, body frame
-                [min(dist, 10.0) / 10.0],  # distance to the goal
-                ranges / self.params.beam_range,  # the range beams
-                self._past.ravel(),  # its own last commands, newest first, so the policy can be smooth
-            ]
-        ).astype(np.float32)
+        parts = [
+            velocity,  # velocity as the vehicle feels it (body frame)
+            -rot[2],  # which way is down, in the body frame: encodes roll and pitch
+            sim.omega / 10.0,  # spin rate
+            rot.T @ (to_goal / max(dist, 1e-6)),  # direction to the goal, body frame
+            [min(dist, 10.0) / 10.0],  # distance to the goal
+            ranges / self.params.beam_range,  # the range beams
+            self._past.ravel(),  # its own last commands, newest first, so the policy can be smooth
+        ]
+        if self.velocity_history > 1:
+            parts.append(self._vel_past.flatten())  # its velocity at the steps before this one, newest first (a copy)
+            self._vel_past[1:] = self._vel_past[:-1]
+            self._vel_past[0] = velocity
+        if self.wind_shown:
+            force = np.append(self._wind_mean + self._gust, 0.0) if self.wind > 0.0 else np.zeros(3)
+            parts.append(rot.T @ force / self._weight)  # the wind on it right now, body frame
+        return np.concatenate(parts).astype(np.float32)

@@ -14,3 +14,4 @@ policies/blocked_training/*.zip
 policies/lag_training/*.zip
 policies/wind_training/*.zip
 policies/long_training/*.zip
+policies/sense_wind/*.zip

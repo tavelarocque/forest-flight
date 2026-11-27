@@ -67,6 +67,8 @@ def main() -> None:
     parser.add_argument("--wind", type=float, nargs="+", default=[0.0],
                         help="wind as a fraction of weight: one value, or a low and high to draw from for each flight")
     parser.add_argument("--action-history", type=int, default=1, help="how many of its past commands the policy is shown")
+    parser.add_argument("--velocity-history", type=int, default=1, help="how many of its velocities the policy is shown, the current one included")
+    parser.add_argument("--show-wind", action="store_true", help="show the policy the wind force on it. A diagnostic: no real vehicle has this")
     parser.add_argument("--single-process", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=0,
                         help="also save a snapshot of the policy every this many steps, under <out>/checkpoints")
@@ -81,13 +83,16 @@ def main() -> None:
     assert len(args.wind) in (1, 2), "--wind takes one value or a low and a high"
     wind = args.wind[0] if len(args.wind) == 1 else tuple(args.wind)
     print(f"motor lag in training: {motor_lag}  past commands shown: {args.action_history}  wind: {wind}", flush=True)
+    if args.velocity_history > 1 or args.show_wind:
+        print(f"velocities shown: {args.velocity_history}  wind shown to the policy: {args.show_wind}", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
     venv = make_vec_env(
         ForestFlightEnv,
         n_envs=args.envs,
         seed=args.seed,
         env_kwargs={"density": density, "speed_limit": args.speed_limit, "fault": args.fault,
-                    "motor_lag": motor_lag, "action_history": args.action_history, "wind": wind},
+                    "motor_lag": motor_lag, "action_history": args.action_history, "wind": wind,
+                    "velocity_history": args.velocity_history, "wind_shown": args.show_wind},
         vec_env_cls=vec_cls,
     )
 
