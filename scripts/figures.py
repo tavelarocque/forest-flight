@@ -1010,12 +1010,55 @@ def m14_ladder() -> None:
     plt.close(fig)
 
 
+def m15_lag() -> None:
+    """Left: the chosen snapshot of each arm at the measured motor lag and around it. Right: success during training."""
+    try:
+        import lag_training as m15
+        import lag_training_posthoc as post
+        arms, _, picks = post.load()
+        assert all(v is not None for v in arms.values())
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no motor-lag training results yet, skipping m15_lag)")
+        return
+    styles = {m15.BEFORE: ("grey", "trained without lag"), m15.LAG: (ORANGE, "trained with lag"),
+              m15.LAG_HISTORY: (GREEN, "trained with lag, shown 8 past commands")}
+    shown = [(m15.IN_RANGE, "density 0.15\n70 ms"), (m15.IDEAL, "density 0.80\nno lag"), (m15.DENSE, "density 0.80\n70 ms (measured)"),
+             (m15.BEYOND, "density 0.80\n110 ms")]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.2, 4.0), gridspec_kw={"width_ratios": [1.3, 1]})
+    x = np.arange(len(shown))
+    for j, (arm, (colour, label)) in enumerate(styles.items()):
+        pick = picks[arm]["Chosen"]
+        per_run = np.array([arms[arm]["test"][t][np.arange(len(pick)), pick] for t, _ in shown])
+        means, errs = per_run.mean(axis=1), per_run.std(axis=1, ddof=1) / np.sqrt(per_run.shape[1])
+        left.bar(x + (j - 1) * 0.27, means, 0.27, yerr=errs, color=colour, label=label, error_kw={"lw": 1, "capsize": 2})
+        for xi, v, e in zip(x, means, errs):
+            left.text(xi + (j - 1) * 0.27, v + e + 2, f"{v:.0f}", ha="center", fontsize=7.5)
+        right.plot(range(1, 11), arms[arm]["test"][m15.DENSE].mean(axis=0), color=colour, marker="o", ms=3.5, lw=1.5, label=label)
+    left.set_xticks(x)
+    left.set_xticklabels([label for _, label in shown], fontsize=8)
+    left.set_ylim(0, 116)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success (%)")
+    left.set_title("The snapshot chosen from each run", fontsize=9.5)
+    left.legend(fontsize=7.5, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.36), frameon=False, columnspacing=1.0)
+    left.grid(axis="y", alpha=0.25)
+    right.set_xticks(range(1, 11))
+    right.set_xlabel("snapshot (one every 260,000 training steps)", fontsize=8.5)
+    right.set_ylabel("success at density 0.80 with 70 ms of lag (%)", fontsize=8.5)
+    right.set_ylim(0, 100)
+    right.set_title("Every snapshot, mean of ten runs", fontsize=9.5)
+    right.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m15_lag.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag):
         make()
         print("made", make.__name__)

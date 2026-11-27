@@ -6,8 +6,9 @@ runs/
 demo.png
 compare.png
 .DS_Store
-# 500 training snapshots, about 280 MB. scripts/checkpoints.py, staged.py and blocked_training.py rebuild them.
+# About 700 training snapshots, 400 MB in all. The experiment scripts rebuild them.
 # Every per-forest outcome they produced is in results/, and their training logs are kept.
 policies/checkpoints/*.zip
 policies/staged/*.zip
 policies/blocked_training/*.zip
+policies/lag_training/*.zip

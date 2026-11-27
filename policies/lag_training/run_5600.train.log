@@ -1,0 +1,29 @@
+sensor fault in training: blocked_edge
+motor lag in training: (0.03, 0.09)  past commands shown: 8
+  100,000 steps  reward  -14.60  success   0.0%  episode    99 steps    7385 steps/s
+  200,000 steps  reward  -11.39  success   1.0%  episode   193 steps    7696 steps/s
+  300,000 steps  reward   -9.88  success   2.0%  episode   340 steps    7661 steps/s
+  400,000 steps  reward   -7.10  success   8.0%  episode   399 steps    7867 steps/s
+  500,000 steps  reward    2.93  success  65.0%  episode   368 steps    7851 steps/s
+  600,000 steps  reward    3.90  success  65.0%  episode   275 steps    7719 steps/s
+  700,000 steps  reward    6.92  success  81.0%  episode   265 steps    7815 steps/s
+  800,000 steps  reward    6.48  success  78.0%  episode   244 steps    7905 steps/s
+  900,000 steps  reward    7.59  success  80.0%  episode   235 steps    7930 steps/s
+1,000,000 steps  reward    8.97  success  86.0%  episode   234 steps    7978 steps/s
+1,100,000 steps  reward    9.22  success  86.0%  episode   214 steps    8016 steps/s
+1,200,000 steps  reward   10.58  success  92.0%  episode   232 steps    8061 steps/s
+1,300,000 steps  reward   11.30  success  97.0%  episode   213 steps    8109 steps/s
+1,400,000 steps  reward   10.50  success  91.0%  episode   213 steps    8139 steps/s
+1,500,000 steps  reward   11.71  success  95.0%  episode   226 steps    8142 steps/s
+1,600,000 steps  reward   11.94  success  95.0%  episode   222 steps    8159 steps/s
+1,700,000 steps  reward   11.28  success  93.0%  episode   212 steps    8174 steps/s
+1,800,000 steps  reward   12.16  success  99.0%  episode   207 steps    8111 steps/s
+1,900,000 steps  reward   12.65  success  98.0%  episode   201 steps    7992 steps/s
+2,000,000 steps  reward   13.25  success  99.0%  episode   211 steps    7839 steps/s
+2,100,000 steps  reward   13.15  success  99.0%  episode   205 steps    7810 steps/s
+2,200,000 steps  reward   13.40  success  99.0%  episode   208 steps    7776 steps/s
+2,300,000 steps  reward   13.45  success 100.0%  episode   204 steps    7788 steps/s
+2,400,000 steps  reward   12.91  success  98.0%  episode   196 steps    7785 steps/s
+2,500,000 steps  reward   13.38  success  99.0%  episode   204 steps    7807 steps/s
+2,600,000 steps  reward   12.56  success  97.0%  episode   207 steps    7818 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/lag_training/run_5600/policy.zip

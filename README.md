@@ -57,7 +57,11 @@ Limits that apply to everything here: simulation only, one kind of forest, and t
 per experiment. The table above is from an idealised simulator with instant motors and
 no wind. Flown in a harsher one without retraining, the final policy keeps its results in
 sparse forest and loses 11 points in dense forest under mild conditions and 40 under
-moderate ones, mostly to wind and motor lag. See "A less kind simulator" below.
+moderate ones, mostly to wind and motor lag. See "A less kind simulator" below. Motor
+lag has since been trained for: at the lag published for the real vehicle, about 70 ms, a
+retrained policy completes 76% of dense-forest flights where the one in the table would
+complete about 28%. See "Training with motor lag". The simulated range sensor is still
+richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -563,6 +567,50 @@ python scripts/realism.py              # fly every pilot under every condition
 python scripts/realism_posthoc.py      # the follow-up checks
 ```
 
+## Training with motor lag
+
+The motor time constant published for the Crazyflie is about 70 ms (0.072 s fitted from
+flight data, about 0.073 s from the manufacturer's step response), close to the strength at
+which the finished policies fell apart in the previous section. Three groups of ten runs
+at the same training budget: trained without lag, trained with a lag drawn between 30 and
+90 ms for every flight, and the same with the policy also shown its last eight commands.
+Each run's snapshot is chosen on validation forests flown at 70 ms. Hypotheses are in
+`docs/prereg_m15.md`, committed before the run. Tables are in `results/lag_training/` and
+the walkthrough is `docs/m15_lag_training.pdf`.
+
+| What is shipped | Dense forest (0.80), 70 ms | Sparse forest (0.15), 70 ms | Dense forest, 110 ms | Dense forest, no lag |
+| --- | --- | --- | --- | --- |
+| Trained without lag, last snapshot | 27.9% | 90.3% | 0.5% | 82.0% |
+| Trained without lag, chosen with lag in validation | 54.9% | 98.7% | 4.3% | 68.0% |
+| Trained with lag, chosen | 68.9% | 99.5% | 33.7% | 77.5% |
+| Trained with lag and command history, chosen | 76.3% | 99.5% | 51.2% | 82.0% |
+
+![The chosen snapshot of each group in four conditions, and success at the measured lag for every snapshot during training.](docs/figures/m15_lag.png)
+
+- Six of eight predictions held. At the measured lag the full recipe completes 76% of
+  dense-forest flights, against 28% for a policy trained with instant motors and kept as
+  it finished. Blocked-sensor tolerance is intact in all ten runs.
+- Predicted and wrong: that a policy trained without lag would stay under 50% however it
+  was chosen. Choosing with lag in the validation set took it from 27.9% to 54.9%.
+  Tolerance of lag drifts during training like the other out-of-range skills: it peaks at
+  the fourth snapshot and then falls, so the final snapshot is close to the worst choice.
+- The full recipe beats the group trained without lag by 21.4 points, a gap that random
+  splits of the twenty runs reach 119 times in 20,000. The two steps inside it are less
+  certain on their own: lag training adds 14.1 points and the command history 7.4, and
+  chance produces gaps that size 8% and 7% of the time.
+- The command history makes runs more alike (chosen policies between 64% and 84%, against
+  53% to 85% without it) and helps clearly beyond the trained range (+17.5 points at
+  110 ms).
+- Predicted and wrong: that the policy would lose no more than 15 points at 110 ms,
+  outside the range it trained on. It lost 25.
+- Not yet a claim about the real vehicle: the simulated range sensor is a fan of 21
+  forward beams, and the real one measures in five directions with one wide cone each.
+
+```bash
+python scripts/lag_training.py              # train twenty runs, fly every snapshot, compare the groups
+python scripts/lag_training_posthoc.py      # the follow-up checks
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -579,7 +627,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf` and `m14_realism.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf` and `m15_lag_training.pdf`.
 
 ## Quickstart
 
@@ -592,7 +640,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 75 tests (7 need the C++ library built)
+pytest                                                    # 77 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -657,6 +705,8 @@ scripts/
   blocked_training_posthoc.py  follow-up checks on the blocked-beam training result
   realism.py     the finished policies in a harsher simulator, no retraining
   realism_posthoc.py  follow-up checks on the realism result
+  lag_training.py  twenty runs trained with motor lag, with and without a command history
+  lag_training_posthoc.py  follow-up checks on the motor-lag result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -670,16 +720,17 @@ policies/
   checkpoints/    ten runs of ten snapshots each
   staged/         ten more runs of twenty snapshots each
   blocked_training/  ten runs of twenty snapshots trained with blocked beams
-                  (snapshot files are left out of git, about 280 MB. The scripts rebuild
+  lag_training/   twenty runs of ten snapshots trained with motor lag
+                  (snapshot files are left out of git, about 400 MB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m14_realism.pdf                   prose walkthrough of each milestone
-  prereg_m4.md, m5, m7, m8, m9, m10, m11, m12, m13, m14  hypotheses written before the runs
+  m1_simulator.pdf ... m15_lag_training.pdf              prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m15                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           75 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           77 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -695,13 +746,13 @@ tests/           75 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Train with wind and motor lag varied from flight to flight, and put both in the
-   validation set. The realism test showed these two take most of the dense-forest result,
-   and earlier milestones showed that a disturbance the policy can sense can be trained in
-   and that a validation set protects against what it contains.
-2. Measure a real vehicle's motor response and sensor timing, so the strengths in the
-   realism test stop being guesses.
-3. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
+1. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
+   directions, one wide cone each, nearest return. This is the largest remaining gap
+   between the simulation and the hardware, and a policy for it will probably need memory.
+2. Widen the trained motor-lag range, since performance fell off sharply past it, and add
+   wind to training and to the validation set. Wind cost more than lag in dense forest.
+3. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
+   timing) so the remaining realism strengths stop being guesses.
+4. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
    unreliable (a health flag per beam, or memory) and train with dead beams again.
-4. Test the blocked-beam policies on visible faults further from the training family.
-5. Fly the classical pilot against a real autopilot stack in software-in-the-loop.
+5. Run the C++ policy against a real autopilot stack in software-in-the-loop.
