@@ -59,6 +59,25 @@ def folders(tag: str) -> tuple[Path, Path, Path]:
     return ROOT / "policies" / f"checkpoints{suffix}", ROOT / "results" / f"checkpoints{suffix}", ROOT / "runs" / f"checkpoints{suffix}"
 
 
+def only_one_copy(runs: Path):
+    """Refuse to start if another copy of the experiment is already working in this folder.
+
+    Two copies restart each other's unfinished training runs and save snapshots under the
+    same names. The lock is held for as long as the returned file stays open, and the
+    system releases it if the process dies, so nothing has to be cleaned up by hand.
+    """
+    import fcntl
+
+    runs.mkdir(parents=True, exist_ok=True)
+    handle = (runs / "running.lock").open("w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise SystemExit(f"another copy of this experiment is already running in {runs}. Let it finish, or stop it first.") from None
+    return handle
+
+
 def name(seed: int, k: int) -> str:
     return f"run_{seed}_ck_{k}"
 

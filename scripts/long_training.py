@@ -232,6 +232,7 @@ def main() -> None:
     where = folders(args.tag)
 
     if not args.analyze:
+        lock = m10.only_one_copy(where["runs"])  # held until the process ends
         start = time.time()
         if args.train_old:
             short = argparse.Namespace(**{**vars(args), "steps": args.steps // 2, "snapshots": args.snapshots // 2})
@@ -241,6 +242,7 @@ def main() -> None:
             m10.train_run(seed, args, where["policies"], where["runs"], extra=RECIPE)
         evaluate_all(args, where)
         print(f"total time {(time.time() - start) / 3600:.2f} hours", flush=True)
+        lock.close()
     analyze(where, arm_seeds(args), snapshots_of(args))
 
 

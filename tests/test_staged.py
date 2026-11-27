@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -40,3 +41,13 @@ def test_stopping_rule_replays_the_snapshots_in_order():
     picks, stopped_at, _ = staged.choose(val, 10)
     assert stopped_at[0] == 5 and picks["Staged, both checks, stopping early"][0] == 1
     assert picks["Staged, both checks"][0] == 1
+
+
+def test_a_second_copy_of_an_experiment_is_refused_and_the_lock_frees_itself(tmp_path):
+    import checkpoints as m10
+
+    first = m10.only_one_copy(tmp_path / "runs")
+    with pytest.raises(SystemExit):
+        m10.only_one_copy(tmp_path / "runs")
+    first.close()  # what the system does when the first copy ends, however it ends
+    m10.only_one_copy(tmp_path / "runs").close()
