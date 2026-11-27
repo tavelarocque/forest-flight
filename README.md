@@ -62,9 +62,10 @@ lag has since been trained for: at the lag published for the real vehicle, about
 retrained policy completes 76% of dense-forest flights where the one in the table would
 complete about 28%. See "Training with motor lag". Wind has been trained for too, with
 less success: with that lag and a wind of 10% of the vehicle's weight, the best recipe
-completes 63% of dense-forest flights against 74% in calm air, and the pre-registered
-bar for wind training was missed. See "Training with wind". The simulated range sensor
-is still richer than the one the real vehicle carries.
+completes 66% of dense-forest flights against 76% in calm air, and the pre-registered
+bar for wind training was missed. Training twice as long did not close that gap. See
+"Training with wind" and "Training twice as long". The simulated range sensor is still
+richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -652,7 +653,7 @@ committed before the run. Tables are in `results/wind_training/` and the walkthr
   trained to hold its dense-forest result in wind" is not supported.
 - Found afterwards: the two wind-trained groups were still improving at the last
   snapshot and learned more slowly throughout, so the budget may be part of the
-  shortfall. Choosing the snapshot with wind in the validation set did nothing for the
+  shortfall. The next section tests that reading and it does not hold. Choosing the snapshot with wind in the validation set did nothing for the
   group trained without wind (51.5% against 51.9%), unlike motor lag. Failed flights in
   wind are crashes, not flights blown out of the area.
 - Blocked-sensor tolerance survives wind in all ten runs of every group.
@@ -660,6 +661,54 @@ committed before the run. Tables are in `results/wind_training/` and the walkthr
 ```bash
 python scripts/wind_training.py              # train twenty runs, fly every snapshot, compare the groups
 python scripts/wind_training_posthoc.py      # the follow-up checks
+```
+
+## Training twice as long
+
+After the last section it looked as if the wind-trained runs had still been improving
+when they stopped. This tests that with one change: the best recipe, unchanged, trained
+for 5.2 million steps instead of 2.6 million. Ten new runs of twenty snapshots, each
+compared with itself: the snapshot chosen from its first ten against the one chosen from
+all twenty. Hypotheses are in `docs/prereg_m17.md`, committed before the run. Tables are
+in `results/long_training/` and the walkthrough is `docs/m17_long_training.pdf`.
+
+| Snapshot kept | Dense forest (0.80), wind 10% | Dense forest, calm | Sparse forest (0.15), wind 10% | Dense forest, wind 20% | Dense forest, calm, 110 ms |
+| --- | --- | --- | --- | --- | --- |
+| Chosen from the first 2.6 million steps | 59.0% | 72.2% | 98.7% | 38.5% | 66.8% |
+| Chosen from all 5.2 million steps | 66.4% | 75.5% | 99.0% | 43.5% | 74.0% |
+| Last snapshot at 2.6 million steps | 56.3% | 64.5% | 98.3% | 36.0% | 59.8% |
+| Last snapshot at 5.2 million steps | 53.1% | 63.0% | 98.1% | 35.0% | 57.1% |
+
+![The snapshot chosen at half and at full budget in five conditions, and success in wind and in calm air for every snapshot of the longer runs.](docs/figures/m17_long.png)
+
+- Seven of eight predictions held, including the one the milestone turned on: after
+  twice the training, a 10% wind still costs 9.2 points in dense forest (75.5% calm,
+  66.4% in wind). "The shortfall in wind was unfinished training" needed that cost to
+  be 5 or less and is not supported.
+- The shipped policy improved by 7.5 points in a 10% wind (standard error 2.5, better
+  in six runs, the same in two, worse in two; 32 of the 1,024 ways of flipping the ten
+  signs give a mean that large). Predicted and wrong: a gain of at least 4 points in
+  calm air. It was 3.4.
+- Found afterwards, and the main lesson: the gain is not more learning. Averaged over
+  the ten runs, success in wind reaches 56% at the eighth snapshot and stays there to
+  the twentieth. The last snapshot at 5.2 million steps is no better than at 2.6
+  million. What the longer run adds is more snapshots to choose from, and they vary:
+  within a run, success in wind moves by 7.7 points on average from one snapshot to the
+  next. Choosing beats keeping the last snapshot by 13.2 points here, the largest value
+  of selection measured in this project.
+- So the reading at the end of the last section, that those runs were still improving,
+  was wrong.
+- At 110 ms of lag the policy now loses 1.5 points. Blocked-sensor tolerance holds in
+  all ten runs.
+- A fault during the run: for about an hour two copies of the script ran at once and
+  saved snapshots under the same names. One run was retrained from nothing and all
+  twenty of its snapshots matched the saved ones in every weight, so training is
+  repeatable bit for bit and the results stand unchanged. See
+  `results/long_training/deviations.md`. The script now refuses to run twice.
+
+```bash
+python scripts/long_training.py              # train ten runs, fly every snapshot, compare the budgets
+python scripts/long_training_posthoc.py      # the follow-up checks
 ```
 
 ## What was learned on the way
@@ -678,7 +727,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf` and `m16_wind_training.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf` and `m17_long_training.pdf`.
 
 ## Quickstart
 
@@ -691,7 +740,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 78 tests (7 need the C++ library built)
+pytest                                                    # 79 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -760,6 +809,9 @@ scripts/
   lag_training_posthoc.py  follow-up checks on the motor-lag result
   wind_training.py  twenty runs trained with wind, with and without a wider range of motor lag
   wind_training_posthoc.py  follow-up checks on the wind result
+  long_training.py  ten runs of the best recipe trained twice as long, each compared with itself
+  long_training_posthoc.py  follow-up checks on the longer-training result
+  long_training_integrity.py  compare a retrained run with its saved snapshots, weight for weight
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -775,16 +827,17 @@ policies/
   blocked_training/  ten runs of twenty snapshots trained with blocked beams
   lag_training/   twenty runs of ten snapshots trained with motor lag
   wind_training/  twenty runs of ten snapshots trained with wind
-                  (snapshot files are left out of git, about 540 MB. The scripts rebuild
+  long_training/  ten runs of twenty snapshots trained twice as long
+                  (snapshot files are left out of git, about 680 MB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m16_wind_training.pdf             prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m16                            hypotheses written before the runs
+  m1_simulator.pdf ... m17_long_training.pdf             prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m17                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           78 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           79 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -800,11 +853,12 @@ tests/           78 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Train the best recipe (wind and the wider lag range) for twice as long. The wind-trained
-   runs were still improving when they stopped, and this separates unfinished training
-   from a real limit.
-2. If a gap in wind remains, let the policy sense a steady push: a short history of its
-   own velocity, or memory.
+1. Let the policy sense a steady push: a short history of its own velocity. Training
+   twice as long left a 10% wind costing 9 points in dense forest, so the gap is not
+   training time.
+2. A decaying learning rate. Late in training the policy wanders by several points from
+   one snapshot to the next without improving on average. This tests whether the best of
+   that plateau can become the norm.
 3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.

@@ -1101,12 +1101,62 @@ def m16_wind() -> None:
     plt.close(fig)
 
 
+def m17_long() -> None:
+    """Left: the snapshot chosen at half and at full budget. Right: every snapshot of the longer runs, in wind and in calm air."""
+    try:
+        import long_training as m17
+        import long_training_posthoc as post
+        arms, _, picks = post.load()
+        assert all(v is not None for v in arms.values())
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no longer-training results yet, skipping m17_long)")
+        return
+    dense, calm, in_range, strong, _, long_lag = m17.TARGETS
+    test = arms[m17.NEW]["test"]
+    shown = [(in_range, "density 0.15\nwind 10%"), (calm, "density 0.80\ncalm"), (dense, "density 0.80\nwind 10%"),
+             (strong, "density 0.80\nwind 20%"), (long_lag, "density 0.80\ncalm, 110 ms")]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 4.0), gridspec_kw={"width_ratios": [1.25, 1]})
+    x = np.arange(len(shown))
+    for j, (group, colour, label) in enumerate(((m17.HALF, "grey", "chosen from the first 2.6 million steps"),
+                                                (m17.FULL, GREEN, "chosen from all 5.2 million steps"))):
+        pick = picks[group]["Chosen"]
+        per_run = np.array([test[t][np.arange(len(pick)), pick] for t, _ in shown])
+        means, errs = per_run.mean(axis=1), per_run.std(axis=1, ddof=1) / np.sqrt(per_run.shape[1])
+        left.bar(x + (j - 0.5) * 0.36, means, 0.36, yerr=errs, color=colour, label=label, error_kw={"lw": 1, "capsize": 2})
+        for xi, v, e in zip(x, means, errs):
+            left.text(xi + (j - 0.5) * 0.36, v + e + 2, f"{v:.0f}", ha="center", fontsize=7.5)
+    left.set_xticks(x)
+    left.set_xticklabels([label for _, label in shown], fontsize=8)
+    left.set_ylim(0, 116)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success (%)")
+    left.set_title("The snapshot chosen from each run, 70 ms of motor lag unless stated", fontsize=9.5)
+    left.legend(fontsize=7.5, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.36), frameon=False, columnspacing=1.0)
+    left.grid(axis="y", alpha=0.25)
+    k = np.arange(1, test[dense].shape[1] + 1)
+    right.fill_between(k, test[dense].min(axis=0), test[dense].max(axis=0), color=GREEN, alpha=0.15, lw=0, label="lowest to highest run, in wind")
+    right.plot(k, test[dense].mean(axis=0), color=GREEN, marker="o", ms=3.5, lw=1.5, label="wind at 10% of weight, mean")
+    right.plot(k, test[calm].mean(axis=0), color="grey", lw=1.2, ls="--", label="calm air, mean")
+    right.axvline(10.5, color="black", lw=0.8, ls=":")
+    right.text(10.3, 3, "old budget", ha="right", fontsize=7.5)
+    right.set_xticks(range(2, 21, 2))
+    right.set_xlabel("snapshot (one every 260,000 training steps)", fontsize=8.5)
+    right.set_ylabel("success at density 0.80, 70 ms of lag (%)", fontsize=8.5)
+    right.set_ylim(0, 100)
+    right.set_title("Every snapshot of the ten longer runs", fontsize=9.5)
+    right.legend(fontsize=7.5, loc="upper left", frameon=False)
+    right.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m17_long.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long):
         make()
         print("made", make.__name__)

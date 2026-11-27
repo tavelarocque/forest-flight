@@ -6,7 +6,7 @@ runs/
 demo.png
 compare.png
 .DS_Store
-# About 900 training snapshots, 540 MB in all. The experiment scripts rebuild them.
+# About 1,100 training snapshots, 680 MB in all. The experiment scripts rebuild them.
 # Every per-forest outcome they produced is in results/, and their training logs are kept.
 policies/checkpoints/*.zip
 policies/staged/*.zip
