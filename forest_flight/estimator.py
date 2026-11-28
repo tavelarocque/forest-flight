@@ -1,0 +1,102 @@
+"""A wind estimator that uses only what the policy already sees.
+
+The vehicle's velocity changes for three reasons: gravity, its own thrust, and whatever
+else is pushing on it. The first two are known, so the third can be worked out. Written
+in the vehicle's own frame, over one control step:
+
+    push / mass = (change in velocity) / dt  -  gravity  -  thrust / mass
+
+Every term comes from the observation: velocity, the down vector (which gives gravity in
+the body frame), spin rate (to account for the frame turning during the step), and the
+thrust the policy asked for, passed through a model of the motor lag. The raw value is
+noisy from step to step, so it is smoothed.
+
+This is a textbook disturbance observer. It assumes the vehicle knows its mass and its
+motor time constant. `velocity_noise` adds an error to the velocity it works from, to see
+how good that velocity has to be: the estimate comes from differences between one
+velocity and the next, so a small error in each becomes a large error in the estimate.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from .model import QuadParams
+
+G = 9.81
+VELOCITY, DOWN, SPIN = slice(0, 3), slice(3, 6), slice(6, 9)  # where these sit in the observation
+LAST_COMMAND = 9 + 4  # the first number after velocity, down, spin and goal is the first range beam
+VELOCITY_SCALE, SPIN_SCALE = 5.0, 10.0
+
+
+def _turn(vector: np.ndarray, rotation: np.ndarray) -> np.ndarray:
+    """Rotate `vector` by the rotation vector `rotation` (Rodrigues' formula)."""
+    angle = float(np.linalg.norm(rotation))
+    if angle < 1e-12:
+        return vector.copy()
+    k = rotation / angle
+    return vector * np.cos(angle) + np.cross(k, vector) * np.sin(angle) + k * np.dot(k, vector) * (1.0 - np.cos(angle))
+
+
+class WindEstimator:
+    """Estimates the wind force on the vehicle, in its own frame, as a fraction of weight."""
+
+    def __init__(self, params: QuadParams = QuadParams(), motor_lag: float = 0.07, smoothing: float = 0.0,
+                 velocity_noise: float = 0.0, control_step: float = 0.02, n_ranges: int | None = None):
+        """
+        motor_lag: the motor time constant the estimator believes, in seconds.
+        smoothing: time constant of the low-pass filter on the estimate, in seconds. 0 is none.
+        velocity_noise: standard deviation, in m/s on each axis, of an independent error added
+            to every velocity the estimator reads. The worst case for an estimator that takes
+            differences: a slowly drifting error of the same size would do far less harm.
+        """
+        self.params, self.motor_lag, self.smoothing, self.dt = params, float(motor_lag), float(smoothing), float(control_step)
+        self.velocity_noise = float(velocity_noise)
+        self.weight = params.mass * G
+        self.substeps = int(round(control_step / params.timestep))
+        self.command_at = LAST_COMMAND + (params.n_ranges if n_ranges is None else n_ranges)
+        self.reset()
+
+    def reset(self, seed: int = 0) -> None:
+        """Start a new flight. `seed` fixes the velocity errors, so a flight can be repeated exactly."""
+        self._rng = np.random.default_rng(seed + 32452843)
+        self._velocity, self._spin = None, None
+        self._thrust = self.weight  # every flight starts in a hover
+        self.estimate = np.zeros(3)
+
+    def update(self, obs: np.ndarray) -> np.ndarray:
+        """Take the newest observation and return the current estimate."""
+        velocity = np.asarray(obs[VELOCITY], dtype=float) * VELOCITY_SCALE
+        if self.velocity_noise > 0.0:
+            velocity = velocity + self._rng.normal(0.0, self.velocity_noise, 3)
+        down = np.asarray(obs[DOWN], dtype=float)
+        spin = np.asarray(obs[SPIN], dtype=float) * SPIN_SCALE
+        if self._velocity is None:  # first observation of a flight: nothing to difference yet
+            self._velocity, self._spin = velocity, spin
+            return self.estimate.copy()
+
+        # Thrust over the step just finished: what was asked for, through the motor model.
+        asked = self.weight * (1.0 + float(np.clip(obs[self.command_at], -1.0, 1.0)))
+        if self.motor_lag > 0.0:
+            alpha, total = self.params.timestep / self.motor_lag, 0.0
+            for _ in range(self.substeps):
+                self._thrust += alpha * (asked - self._thrust)
+                total += self._thrust
+            thrust = total / self.substeps
+        else:
+            thrust = self._thrust = asked
+
+        # The frame turned during the step. Bring the old velocity and the thrust direction into the frame the vehicle has now.
+        turned = 0.5 * (spin + self._spin) * self.dt
+        acceleration = (velocity - _turn(self._velocity, -turned)) / self.dt
+        thrust_axis = _turn(np.array([0.0, 0.0, 1.0]), -0.5 * turned)
+        push = acceleration - G * down - (thrust / self.params.mass) * thrust_axis
+        raw = push / G  # as a fraction of weight
+        raw -= np.dot(raw, down) * down  # the wind is horizontal: drop anything along the vertical
+
+        # The old estimate was in the old frame. Turn it into the new one before blending, so that
+        # smoothing does not lag behind the vehicle's own turning.
+        carried = _turn(self.estimate, -turned)
+        gain = self.dt / (self.smoothing + self.dt) if self.smoothing > 0.0 else 1.0
+        self.estimate = carried + gain * (raw - carried)
+        self._velocity, self._spin = velocity, spin
+        return self.estimate.copy()
