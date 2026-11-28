@@ -1151,12 +1151,56 @@ def m17_long() -> None:
     plt.close(fig)
 
 
+def m18_sense() -> None:
+    """Left: each group in calm air and in two winds. Right: success in wind for every snapshot during training."""
+    try:
+        import sense_wind as m18
+        import sense_wind_posthoc as post
+        arms, _, picks = post.load()
+        assert all(v is not None for v in arms.values())
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no wind-sensing results yet, skipping m18_sense)")
+        return
+    styles = {m18.BASE: ("grey", "nothing added (20 runs)"), m18.HISTORY: (GREEN, "velocity history (10 runs)"),
+              m18.SHOWN: (ORANGE, "told the wind, a diagnostic (10 runs)")}
+    dense, calm, _, strong, _, _ = m18.TARGETS
+    shown = [(calm, "calm air"), (dense, "wind 10% of weight"), (strong, "wind 20% of weight")]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 4.0), gridspec_kw={"width_ratios": [1.2, 1]})
+    x = np.arange(len(shown))
+    for j, (arm, (colour, label)) in enumerate(styles.items()):
+        pick = picks[arm]["Chosen"]
+        per_run = np.array([arms[arm]["test"][t][np.arange(len(pick)), pick] for t, _ in shown])
+        means, errs = per_run.mean(axis=1), per_run.std(axis=1, ddof=1) / np.sqrt(per_run.shape[1])
+        left.bar(x + (j - 1) * 0.27, means, 0.27, yerr=errs, color=colour, label=label, error_kw={"lw": 1, "capsize": 2})
+        for xi, v, e in zip(x, means, errs):
+            left.text(xi + (j - 1) * 0.27, v + e + 2, f"{v:.0f}", ha="center", fontsize=7.5)
+        right.plot(range(1, 11), arms[arm]["test"][dense].mean(axis=0), color=colour, marker="o", ms=3.5, lw=1.5, label=label.split(" (")[0])
+    left.set_xticks(x)
+    left.set_xticklabels([label for _, label in shown], fontsize=8.5)
+    left.set_ylim(0, 100)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_title("The snapshot chosen from each run, 70 ms of motor lag", fontsize=9.5)
+    left.legend(fontsize=7.5, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.30), frameon=False, columnspacing=1.0)
+    left.grid(axis="y", alpha=0.25)
+    right.set_xticks(range(1, 11))
+    right.set_xlabel("snapshot (one every 260,000 training steps)", fontsize=8.5)
+    right.set_ylabel("success at density 0.80, wind 10% (%)", fontsize=8.5)
+    right.set_ylim(0, 100)
+    right.set_title("Every snapshot, mean over the runs of each group", fontsize=9.5)
+    right.legend(fontsize=7.5, loc="lower right", frameon=False)
+    right.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m18_sense.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense):
         make()
         print("made", make.__name__)

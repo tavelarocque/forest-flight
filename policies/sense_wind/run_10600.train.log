@@ -1,0 +1,30 @@
+sensor fault in training: blocked_edge
+motor lag in training: (0.03, 0.13)  past commands shown: 8  wind: (0.0, 0.15)
+velocities shown: 1  wind shown to the policy: True
+  100,000 steps  reward  -15.14  success   0.0%  episode    92 steps    6566 steps/s
+  200,000 steps  reward  -12.51  success   0.0%  episode   182 steps    7232 steps/s
+  300,000 steps  reward  -10.26  success   7.0%  episode   315 steps    7357 steps/s
+  400,000 steps  reward   -3.23  success  39.0%  episode   370 steps    7677 steps/s
+  500,000 steps  reward    2.11  success  66.0%  episode   341 steps    7659 steps/s
+  600,000 steps  reward   -0.14  success  62.0%  episode   315 steps    7791 steps/s
+  700,000 steps  reward    5.02  success  71.0%  episode   287 steps    7857 steps/s
+  800,000 steps  reward    7.31  success  83.0%  episode   297 steps    7737 steps/s
+  900,000 steps  reward    7.85  success  82.0%  episode   245 steps    7767 steps/s
+1,000,000 steps  reward    6.61  success  76.0%  episode   278 steps    7738 steps/s
+1,100,000 steps  reward    8.81  success  85.0%  episode   265 steps    7733 steps/s
+1,200,000 steps  reward    9.08  success  87.0%  episode   290 steps    7689 steps/s
+1,300,000 steps  reward    8.97  success  85.0%  episode   235 steps    7718 steps/s
+1,400,000 steps  reward    9.42  success  91.0%  episode   228 steps    7654 steps/s
+1,500,000 steps  reward   11.38  success  94.0%  episode   216 steps    7654 steps/s
+1,600,000 steps  reward   12.53  success  99.0%  episode   219 steps    7678 steps/s
+1,700,000 steps  reward   11.31  success  96.0%  episode   195 steps    7665 steps/s
+1,800,000 steps  reward   11.45  success  96.0%  episode   207 steps    7703 steps/s
+1,900,000 steps  reward   12.12  success  98.0%  episode   200 steps    7736 steps/s
+2,000,000 steps  reward   11.20  success  93.0%  episode   193 steps    7752 steps/s
+2,100,000 steps  reward   12.57  success  97.0%  episode   203 steps    7772 steps/s
+2,200,000 steps  reward   12.58  success  98.0%  episode   200 steps    7801 steps/s
+2,300,000 steps  reward   12.65  success  98.0%  episode   201 steps    7826 steps/s
+2,400,000 steps  reward   12.31  success  99.0%  episode   187 steps    7846 steps/s
+2,500,000 steps  reward   11.50  success  94.0%  episode   202 steps    7858 steps/s
+2,600,000 steps  reward   12.87  success  98.0%  episode   205 steps    7879 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/sense_wind/run_10600/policy.zip

@@ -63,9 +63,12 @@ retrained policy completes 76% of dense-forest flights where the one in the tabl
 complete about 28%. See "Training with motor lag". Wind has been trained for too, with
 less success: with that lag and a wind of 10% of the vehicle's weight, the best recipe
 completes 66% of dense-forest flights against 76% in calm air, and the pre-registered
-bar for wind training was missed. Training twice as long did not close that gap. See
-"Training with wind" and "Training twice as long". The simulated range sensor is still
-richer than the one the real vehicle carries.
+bar for wind training was missed. Training twice as long did not close that gap. The
+cause is now known: the policy cannot tell it is being pushed. A diagnostic policy that
+is told the wind loses 1.7 points to that wind, where the ordinary one loses 9.9, and no
+way of sensing the wind has been built yet. See "Training with wind", "Training twice as
+long" and "Sensing the wind". The simulated range sensor is still richer than the one the
+real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -711,6 +714,55 @@ python scripts/long_training.py              # train ten runs, fly every snapsho
 python scripts/long_training_posthoc.py      # the follow-up checks
 ```
 
+## Sensing the wind
+
+Two sections left a 10% wind costing about 10 points in dense forest and ruled out
+training time. The explanation still standing was that the policy cannot tell it is being
+pushed. This tests it in two parts, at the same budget of 2.6 million steps: ten runs that
+also see their own velocity at the last eight control steps (160 ms), and ten runs that
+are told the wind force exactly. The second group is a diagnostic. No real vehicle has
+that input, and it marks the upper limit on what any way of sensing the wind could give.
+The baseline is twenty existing runs from the last two sections. Hypotheses are in
+`docs/prereg_m18.md`, committed before the run. Tables are in `results/sense_wind/` and
+the walkthrough is `docs/m18_sense_wind.pdf`.
+
+| Added to what the policy sees | Dense forest (0.80), calm | Wind 10% | Wind 20% | What a 10% wind costs | What a 20% wind costs |
+| --- | --- | --- | --- | --- | --- |
+| Nothing (20 runs) | 69.3% | 59.5% | 38.2% | 9.9 | 31.2 |
+| Velocity history | 76.1% | 68.5% | 46.4% | 7.5 | 29.8 |
+| Told the wind (diagnostic) | 70.0% | 68.3% | 61.5% | 1.7 | 8.5 |
+
+![Each group in calm air and in two winds, and success in wind for every snapshot during training.](docs/figures/m18_sense.png)
+
+- Seven of eight predictions held.
+- The explanation is right. Told the wind, the policy is no better in calm air and
+  loses 1.7 points to a 10% wind where the ordinary policy loses 9.9 (a change that 4 of
+  20,000 random splits reach), and 8.5 points to a 20% wind where the ordinary one loses
+  31.2.
+- The velocity history did something else. It is better in every dense-forest
+  condition by about the same amount: +6.8 in calm air, +9.1 in a 10% wind, +8.2 in a
+  20% wind, +8.0 at 110 ms of motor lag. Its cost of wind barely moved, 7.5 against 9.9,
+  which random splits match one time in six. It made a better flier and did not learn to
+  sense wind. Not predicted: it also learns much faster, 55% against 20% in wind after
+  four snapshots. Why is untested.
+- One pre-registered readout gave a misleading answer. "A velocity history is enough to
+  sense the wind" was to be supported if the history gained at least half of what being
+  told the wind gained, measured in wind. It gained 102%, so the rule says yes. The rule
+  compared scores in wind only, and a gain that is as large in calm air is not sensing.
+  On the cost of wind the history removes 24% and being told removes 83%.
+- Predicted and wrong: that being told the wind would score at least as high as the
+  history in a 10% wind. It was 0.2 points lower.
+- The velocity history is now the best recipe a vehicle could use: 76% calm, 69% in a
+  10% wind, 73% at 110 ms, at half the training budget of the last section.
+- The 68% for the told group is an upper limit, never a result.
+- The run was interrupted once by a restart and resumed. Every saved cell was checked
+  complete and none was flown twice.
+
+```bash
+python scripts/sense_wind.py              # train twenty runs, fly every snapshot, compare the groups
+python scripts/sense_wind_posthoc.py      # the follow-up checks
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -727,7 +779,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf` and `m17_long_training.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf` and `m18_sense_wind.pdf`.
 
 ## Quickstart
 
@@ -812,6 +864,8 @@ scripts/
   long_training.py  ten runs of the best recipe trained twice as long, each compared with itself
   long_training_posthoc.py  follow-up checks on the longer-training result
   long_training_integrity.py  compare a retrained run with its saved snapshots, weight for weight
+  sense_wind.py  a velocity history, and a diagnostic policy that is told the wind, against twenty existing runs
+  sense_wind_posthoc.py  follow-up checks on the wind-sensing result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -828,13 +882,14 @@ policies/
   lag_training/   twenty runs of ten snapshots trained with motor lag
   wind_training/  twenty runs of ten snapshots trained with wind
   long_training/  ten runs of twenty snapshots trained twice as long
-                  (snapshot files are left out of git, about 680 MB. The scripts rebuild
+  sense_wind/     twenty runs of ten snapshots with a velocity history or the wind as input
+                  (snapshot files are left out of git, about 820 MB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m17_long_training.pdf             prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m17                            hypotheses written before the runs
+  m1_simulator.pdf ... m18_sense_wind.pdf                prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m18                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
 tests/           81 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
@@ -853,18 +908,20 @@ tests/           81 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Let the policy sense a steady push: a short history of its own velocity. Training
-   twice as long left a 10% wind costing 9 points in dense forest, so the gap is not
-   training time.
-2. A decaying learning rate. Late in training the policy wanders by several points from
-   one snapshot to the next without improving on average. This tests whether the best of
-   that plateau can become the norm.
-3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
+1. A wind estimator. Being told the wind removes most of its cost, so build an estimate
+   of the wind from signals a vehicle has (velocity, tilt, commanded thrust) and feed it
+   to the policies that were trained on the true wind, with no retraining. The told group
+   is the ceiling to measure it against.
+2. The velocity history and the wind input together, since one improves flying in
+   general and the other removes the cost of wind.
+3. A decaying learning rate. Late in training the policy wanders by several points from
+   one snapshot to the next without improving on average.
+4. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
    On hold until there is hardware to check it against.
-4. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
-   timing, wind) so the remaining realism strengths stop being guesses.
-5. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
+5. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
+   timing, wind, velocity estimation error) so the realism strengths stop being guesses.
+6. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
    unreliable (a health flag per beam, or memory) and train with dead beams again.
-6. Run the C++ policy against a real autopilot stack in software-in-the-loop.
+7. Run the C++ policy against a real autopilot stack in software-in-the-loop.
