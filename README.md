@@ -68,9 +68,13 @@ cause is now known: the policy cannot tell it is being pushed. A diagnostic poli
 is told the wind loses 1.7 points to that wind, where the ordinary one loses 9.9. An
 estimate of the wind worked out from the vehicle's own velocity and thrust keeps most of
 that gain in simulation, even with an error on every velocity reading, but this simulator
-has no air drag, which makes the estimate far easier than it would be in real air. See
-"Training with wind", "Training twice as long", "Sensing the wind" and "Estimating the
-wind". The simulated range sensor is still richer than the one the real vehicle carries.
+has no air drag, which makes the estimate far easier than it would be in real air. One
+policy with both a velocity history and that estimate, trained on the noisy estimate,
+completes 74% of dense-forest flights in calm air (67% to 80% across ten runs) and 57%
+in a wind of 20% of weight (48% to 67%), and no longer collapses when the estimate is missing. See
+"Training with wind", "Training twice as long", "Sensing the wind", "Estimating the
+wind" and "Both inputs together". The simulated range sensor is still richer than the
+one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -816,6 +820,59 @@ python scripts/estimate_wind.py              # fly the told policies with each w
 python scripts/estimate_wind_posthoc.py      # the follow-up checks (--sweep flies the smoothing check)
 ```
 
+## Both inputs together
+
+Two inputs have helped, in different ways: a 160 ms history of the vehicle's own velocity
+makes a better flier everywhere, and the wind estimate removes most of what a strong wind
+costs but collapses when it goes blank. This milestone trains one policy with both, in two
+groups of ten runs: once on the true wind, and once on the noisy estimate (a velocity error
+of 0 to 0.05 m/s drawn per flight, and one flight in five with the input blank). Snapshots
+are chosen and tested with the estimate, the input a vehicle would have. Hypotheses are in
+`docs/prereg_m20.md`, committed before the run. Tables are in `results/both_inputs/` and the
+walkthrough is `docs/m20_both_inputs.pdf`.
+
+| Policy (wind input: the estimate, 0.02 m/s) | Dense forest (0.80), calm | Wind 10% | Wind 20% | Wind 20%, input blank |
+| --- | --- | --- | --- | --- |
+| Ordinary (20 runs) | 70.5% | 60.5% | 38.0% | (38.0%) |
+| Velocity history (10) | 74.8% | 67.7% | 48.3% | (48.3%) |
+| Wind input, trained on the true wind (10) | 70.6% | 66.3% | 53.1% | 22.0% |
+| Both inputs, trained on the true wind (10) | 79.6% | 77.1% | 62.9% | 40.7% |
+| Both inputs, trained on the estimate (10) | 74.0% | 70.2% | 56.9% | 41.7% |
+
+Mean of the runs of each group, 200 forests per run, 70 ms of motor lag. Bracketed numbers
+are groups with no wind input, which fly the blank condition as ordinary air. At density
+0.80 single runs spread widely: the group trained on the estimate goes from 67% to 80% in
+calm air and from 48% to 67% in a 20% wind.
+
+![Each group in calm air and two winds, and the groups with a wind input in a 20% wind by what fills the input.](docs/figures/m20_both.png)
+
+- Four of eight predictions held.
+- Trained on the estimate, the policy is level with the velocity history in calm air, a 10%
+  wind and with motors at 110 ms (differences of -0.8, +2.5 and +2.3, all within chance)
+  and 8.6 points better in a 20% wind. The pre-registered readout for "one policy is now
+  the best usable recipe in every condition tested" came out yes. Its "level" parts are
+  absences of a measured difference.
+- With the wind input blank in a 20% wind, both new groups complete about 41% of flights,
+  against 22% for the policy with the wind input alone. Both predictions about this were
+  wrong: the group trained with blank flights is 6.6 points behind the velocity history
+  (bar: 5), and the group trained only on the true wind did not collapse (7.6 behind, bar:
+  10). The two groups are 1.0 point apart, so the velocity history, not the blank training,
+  is what removed the collapse.
+- Not predicted: the group trained on the true wind did better than the group trained on
+  the estimate in every condition with an input, by 5.5 to 7.5 points. Why is untested;
+  the noisy input and the blank flights changed together. Found afterwards, so exploratory.
+- Training on a noisy input bought no extra tolerance of noise (prediction wrong).
+- The milestone 19 result that the told policies beat the velocity history by at least 5
+  points in a 20% wind did not replicate on new forests: +4.85, against +9.4 before.
+- Blocked-sensor tolerance unchanged: 10 of 10 runs cope, 97.5% to 100%.
+- This simulator has no air drag, so the estimate is far easier than it would be in real
+  air. The blank input is all or nothing for a whole flight; a wrong value was not tested.
+
+```bash
+python scripts/both_inputs.py              # train both groups, choose, test, summarise
+python scripts/both_inputs_posthoc.py      # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -832,7 +889,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf` and `m19_estimate_wind.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf` and `m20_both_inputs.pdf`.
 
 ## Quickstart
 
@@ -922,6 +979,8 @@ scripts/
   sense_wind_posthoc.py  follow-up checks on the wind-sensing result
   estimate_wind.py  the told policies flown with a wind estimate in place of the true wind
   estimate_wind_posthoc.py  follow-up checks on the wind estimate, and a check of the smoothing time
+  both_inputs.py  the velocity history and the wind input in one policy, trained on the truth and on the estimate
+  both_inputs_posthoc.py  follow-up checks on the both-inputs result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -939,16 +998,17 @@ policies/
   wind_training/  twenty runs of ten snapshots trained with wind
   long_training/  ten runs of twenty snapshots trained twice as long
   sense_wind/     twenty runs of ten snapshots with a velocity history or the wind as input
-                  (snapshot files are left out of git, about 820 MB. The scripts rebuild
+  both_inputs/    twenty runs of ten snapshots with both inputs
+                  (snapshot files are left out of git, about 930 MB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m18_sense_wind.pdf                prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m18                            hypotheses written before the runs
+  m1_simulator.pdf ... m20_both_inputs.pdf               prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m20                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           86 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           89 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -964,18 +1024,19 @@ tests/           86 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. The velocity history and the wind input together, in one policy trained on the noisy
-   estimate rather than the true wind, with the input sometimes wrong or missing. One
-   input improves flying in general, the other removes most of the cost of a strong
-   wind, and a policy trained on a clean input collapses when it fails.
+1. Separate the two changes in the policy trained on the estimate. It did worse than the
+   same policy trained on the true wind wherever it had an input, and two things changed
+   together: the noisy input and the blank flights. One group of ten runs trained on the
+   true wind with blank flights and no noise tells them apart.
 2. An accelerometer in place of differenced velocity for the wind estimate, with drag in
-   the simulator so that the estimate is no longer exact by construction.
+   the simulator so that the estimate is no longer exact by construction. Test an input
+   that fails partway through a flight or gives a wrong value, not only a blank one.
 3. A decaying learning rate. Late in training the policy wanders by several points from
    one snapshot to the next without improving on average.
 4. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
-   On hold until there is hardware to check it against.
+   On hold, with the hardware path, until there is hardware to check it against.
 5. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
    timing, wind, velocity estimation error) so the realism strengths stop being guesses.
 6. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is

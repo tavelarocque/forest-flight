@@ -1248,12 +1248,59 @@ def m19_estimate() -> None:
     plt.close(fig)
 
 
+def m20_both() -> None:
+    """Left: each group in calm air and two winds, with the estimate as wind input. Right: the wind-input groups in a 20% wind by what fills the input."""
+    try:
+        import both_inputs as m20
+        import both_inputs_posthoc as post
+        _, _, _, s = post.load()
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no both-inputs results yet, skipping m20_both)")
+        return
+    styles = {m20.ORDINARY: ("grey", "-", "o", "ordinary (20 runs)"), m20.HISTORY: (GREEN, "-", "o", "velocity history (10)"),
+              m20.TOLD: (ORANGE, "--", "s", "wind input, trained on the truth (10)"),
+              m20.BOTH_TRUTH: (BLUE, "-", "D", "both, trained on the truth (10)"),
+              m20.BOTH_EST: ("#9467bd", "-", "^", "both, trained on the estimate (10)")}
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 4.3), gridspec_kw={"width_ratios": [1.1, 1]})
+    for g, (colour, style, marker, label) in styles.items():
+        y = [s[g][c].mean() for c in (m20.CALM, m20.W10, m20.W20)]
+        e = [s[g][c].std(ddof=1) / np.sqrt(len(s[g][c])) for c in (m20.CALM, m20.W10, m20.W20)]
+        left.errorbar([0, 10, 20], y, yerr=e, color=colour, ls=style, marker=marker, ms=4.5, lw=1.5, capsize=2, label=label)
+    left.set_xticks([0, 10, 20])
+    left.set_xticklabels(["calm air", "wind 10%", "wind 20%"], fontsize=8.5)
+    left.set_xlim(-2, 22)
+    left.set_ylim(0, 100)
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_title("Wind input filled by the estimate (0.02 m/s), 70 ms of lag", fontsize=9.5)
+    left.legend(fontsize=7, loc="lower left", frameon=False)
+    left.grid(alpha=0.25)
+    inputs = [(m20.W20_TRUTH, "true wind"), (m20.W20, "estimate\n0.02 m/s"), (m20.W20_EST5, "estimate\n0.05 m/s"), (m20.W20_BLANK, "blank")]
+    x = np.arange(len(inputs))
+    for j, g in enumerate((m20.TOLD, m20.BOTH_TRUTH, m20.BOTH_EST)):
+        colour, _, _, label = styles[g]
+        means = [s[g][c].mean() for c, _ in inputs]
+        errs = [s[g][c].std(ddof=1) / np.sqrt(len(s[g][c])) for c, _ in inputs]
+        right.bar(x + (j - 1) * 0.26, means, 0.26, yerr=errs, color=colour, label=label.split(" (")[0], error_kw={"lw": 1, "capsize": 2})
+    for g, ls in ((m20.HISTORY, "-"), (m20.ORDINARY, "--")):
+        right.axhline(s[g][m20.W20].mean(), color=styles[g][0], ls=ls, lw=1.2, label=styles[g][3].split(" (")[0] + " (no wind input)")
+    right.set_xticks(x)
+    right.set_xticklabels([l for _, l in inputs], fontsize=8.5)
+    right.set_ylim(0, 100)
+    right.set_ylabel("success at density 0.80, wind 20% (%)", fontsize=8.5)
+    right.set_title("What fills the wind input, same forests", fontsize=9.5)
+    right.legend(fontsize=6.8, loc="upper right", frameon=False)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m20_both.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both):
         make()
         print("made", make.__name__)
