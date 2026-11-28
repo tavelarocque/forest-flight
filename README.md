@@ -65,10 +65,12 @@ less success: with that lag and a wind of 10% of the vehicle's weight, the best 
 completes 66% of dense-forest flights against 76% in calm air, and the pre-registered
 bar for wind training was missed. Training twice as long did not close that gap. The
 cause is now known: the policy cannot tell it is being pushed. A diagnostic policy that
-is told the wind loses 1.7 points to that wind, where the ordinary one loses 9.9, and no
-way of sensing the wind has been built yet. See "Training with wind", "Training twice as
-long" and "Sensing the wind". The simulated range sensor is still richer than the one the
-real vehicle carries.
+is told the wind loses 1.7 points to that wind, where the ordinary one loses 9.9. An
+estimate of the wind worked out from the vehicle's own velocity and thrust keeps most of
+that gain in simulation, even with an error on every velocity reading, but this simulator
+has no air drag, which makes the estimate far easier than it would be in real air. See
+"Training with wind", "Training twice as long", "Sensing the wind" and "Estimating the
+wind". The simulated range sensor is still richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -763,6 +765,57 @@ python scripts/sense_wind.py              # train twenty runs, fly every snapsho
 python scripts/sense_wind_posthoc.py      # the follow-up checks
 ```
 
+## Estimating the wind
+
+The last section showed that a policy told the wind barely loses to it, and no vehicle
+is told the wind. This one works the wind out from what the policy already sees: the
+change in velocity over one control step, less gravity (from the tilt) and less its own
+thrust (from its last command, through a model of the motor lag), leaves the outside
+force. Nothing is retrained. The ten policies that were trained on the true wind fly new
+forests with their wind input filled five ways. The estimator is
+`forest_flight/estimator.py`. Hypotheses are in `docs/prereg_m19.md`, committed before
+the run. Tables are in `results/estimate_wind/` and the walkthrough is
+`docs/m19_estimate_wind.pdf`.
+
+| Wind input of the told policies | Dense forest (0.80), calm | Wind 10% | Wind 20% |
+| --- | --- | --- | --- |
+| The true wind (a ceiling) | 69.5% | 67.0% | 59.8% |
+| Estimate, exact velocity | 68.5% | 66.6% | 59.5% |
+| Estimate, velocity error 0.02 m/s | 69.8% | 63.8% | 55.8% |
+| Estimate, velocity error 0.05 m/s | 69.0% | 64.8% | 52.6% |
+| Nothing | 69.5% | 49.9% | 22.5% |
+| Ordinary policy, for reference | 68.5% | 60.9% | 37.5% |
+| Velocity-history policy, for reference | 75.2% | 67.3% | 46.4% |
+
+![Success against wind strength for each wind input, and what the estimate's error costs.](docs/figures/m19_estimate.png)
+
+- Seven of eight predictions held.
+- With an exact velocity the estimate is as good as the truth. This was expected: the
+  simulator has no air drag, so the wind is the only force left over. It is a check on the
+  plumbing, not evidence that the estimator would work in real air.
+- With an error of 0.05 m/s on every velocity reading (independent each time, a size
+  chosen by hand), the policies keep about four fifths of what the input is worth: 52.6%
+  in a 20% wind, against 22.5% for the same policies told nothing and 37.5% for the
+  ordinary policy. In calm air the noisy estimate costs half a point.
+- Left blank, these policies are 15 points worse than a policy that never had the input
+  (22.5% against 37.5% in a 20% wind). They trust the input completely. A policy that
+  relies on an estimate has to be trained to expect it to fail.
+- A wrong motor model (110 ms true, 70 assumed) makes the estimate five times less
+  accurate and costs nothing in success. Why is untested.
+- Predicted and wrong: that a 0.02 m/s error would lose no more than 3 points in a 10%
+  wind. It lost 3.2. Flown again afterwards on new forests, the same setting lost 0.4, so
+  the miss came from which forests were drawn. That check also found that in a 20% wind
+  less smoothing is better: a filter slow enough to hide the velocity error cannot follow
+  the gusts.
+- Not the best recipe on its own. Against the velocity history it is 9.4 points better
+  in a 20% wind and behind in calm air and a 10% wind (5.5 and 3.6 points, both within
+  chance).
+
+```bash
+python scripts/estimate_wind.py              # fly the told policies with each wind input
+python scripts/estimate_wind_posthoc.py      # the follow-up checks (--sweep flies the smoothing check)
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -779,7 +832,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf` and `m18_sense_wind.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf` and `m19_estimate_wind.pdf`.
 
 ## Quickstart
 
@@ -792,7 +845,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 81 tests (7 need the C++ library built)
+pytest                                                    # 86 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -827,6 +880,7 @@ forest_flight/
   sim.py         step the physics, read state, ranges, collisions
   forest.py      seeded random forest generator
   env.py         the Gymnasium environment: observation, action, reward, episode rules
+  estimator.py   works the wind force out from the policy's own observation
   evaluate.py    scoring harness
   pilots.py      classical pilots: blind straight line, and gap-seeking sense-and-avoid
   policy.py      load a trained policy
@@ -866,6 +920,8 @@ scripts/
   long_training_integrity.py  compare a retrained run with its saved snapshots, weight for weight
   sense_wind.py  a velocity history, and a diagnostic policy that is told the wind, against twenty existing runs
   sense_wind_posthoc.py  follow-up checks on the wind-sensing result
+  estimate_wind.py  the told policies flown with a wind estimate in place of the true wind
+  estimate_wind_posthoc.py  follow-up checks on the wind estimate, and a check of the smoothing time
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -892,7 +948,7 @@ docs/
   prereg_m4.md, m5, m7 to m18                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           81 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           86 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -908,12 +964,12 @@ tests/           81 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. A wind estimator. Being told the wind removes most of its cost, so build an estimate
-   of the wind from signals a vehicle has (velocity, tilt, commanded thrust) and feed it
-   to the policies that were trained on the true wind, with no retraining. The told group
-   is the ceiling to measure it against.
-2. The velocity history and the wind input together, since one improves flying in
-   general and the other removes the cost of wind.
+1. The velocity history and the wind input together, in one policy trained on the noisy
+   estimate rather than the true wind, with the input sometimes wrong or missing. One
+   input improves flying in general, the other removes most of the cost of a strong
+   wind, and a policy trained on a clean input collapses when it fails.
+2. An accelerometer in place of differenced velocity for the wind estimate, with drag in
+   the simulator so that the estimate is no longer exact by construction.
 3. A decaying learning rate. Late in training the policy wanders by several points from
    one snapshot to the next without improving on average.
 4. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five

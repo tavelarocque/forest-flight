@@ -1195,12 +1195,65 @@ def m18_sense() -> None:
     plt.close(fig)
 
 
+def m19_estimate() -> None:
+    """Left: success against wind strength for every wind input and the two reference groups. Right: estimate error against what it costs."""
+    try:
+        import estimate_wind as m19
+        policies = m19.chosen_policies()
+        table, rows = m19.load(ROOT / "results" / "estimate_wind", policies)
+        assert table is not None
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no wind-estimate results yet, skipping m19_estimate)")
+        return
+    cells = [m19.CALM, m19.WIND10, m19.WIND20]
+    lines = [((m19.BASE, m19.PLAIN), "grey", "-", "o", "ordinary (20 policies)"),
+             ((m19.HISTORY, m19.PLAIN), GREEN, "-", "o", "velocity history (10)"),
+             ((m19.TOLD, m19.TRUTH), ORANGE, "--", "s", "told the true wind (10), a ceiling"),
+             ((m19.TOLD, m19.EXACT), BLUE, "-", "s", "estimate, exact velocity"),
+             ((m19.TOLD, m19.NOISE2), BLUE, "-", "^", "estimate, velocity error 0.02 m/s"),
+             ((m19.TOLD, m19.NOISE5), BLUE, ":", "v", "estimate, velocity error 0.05 m/s"),
+             ((m19.TOLD, m19.BLANK), RED, "-", "x", "told nothing")]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 4.2), gridspec_kw={"width_ratios": [1.25, 1]})
+    for key, colour, style, marker, label in lines:
+        y = [table[key][c].mean() for c in cells]
+        left.plot([0, 10, 20], y, color=colour, ls=style, marker=marker, ms=4.5, lw=1.5, label=label)
+    left.set_xticks([0, 10, 20])
+    left.set_xticklabels(["calm air", "wind 10%", "wind 20%"], fontsize=8.5)
+    left.set_xlim(-2, 22)
+    left.set_ylim(0, 100)
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_title("Same forests, 70 ms of motor lag, wind as a share of weight", fontsize=9.5)
+    left.legend(fontsize=7, loc="lower left", frameon=False)
+    left.grid(alpha=0.25)
+    told = [n for n, _ in policies[m19.TOLD]]
+    marks = {m19.CALM: "o", m19.WIND10: "s", m19.WIND20: "^", m19.LAG110: "D"}
+    colours = {m19.EXACT: BLUE, m19.NOISE2: "#9467bd", m19.NOISE5: BROWN}
+    for mode, colour in colours.items():
+        for cell, marker in marks.items():
+            err = np.mean([rows[(f"{n} [{mode}]", cell)]["wind_error"] for n in told])
+            diff = table[(m19.TOLD, mode)][cell] - table[(m19.TOLD, m19.TRUTH)][cell]
+            right.errorbar(err, diff.mean(), yerr=diff.std(ddof=1) / np.sqrt(len(diff)), color=colour, marker=marker, ms=5, lw=1, capsize=2)
+    right.axhline(0, color="black", lw=0.8)
+    for mode, colour in colours.items():
+        right.plot([], [], color=colour, marker="o", ls="", label=m19.INPUT_LABEL[mode].replace("estimate, ", ""))
+    for cell, marker in marks.items():
+        right.plot([], [], color="grey", marker=marker, ls="", label=cell.split(", ", 1)[1])
+    right.set_xlabel("mean error of the estimate (share of weight)", fontsize=8.5)
+    right.set_ylabel("success against the true wind (points)", fontsize=8.5)
+    right.set_title("What the error costs, same policies and forests", fontsize=9.5)
+    right.legend(fontsize=6.8, loc="lower left", frameon=False, ncol=2)
+    right.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m19_estimate.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate):
         make()
         print("made", make.__name__)
