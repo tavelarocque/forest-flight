@@ -69,6 +69,10 @@ def main() -> None:
     parser.add_argument("--action-history", type=int, default=1, help="how many of its past commands the policy is shown")
     parser.add_argument("--velocity-history", type=int, default=1, help="how many of its velocities the policy is shown, the current one included")
     parser.add_argument("--show-wind", action="store_true", help="show the policy the wind force on it. A diagnostic: no real vehicle has this")
+    parser.add_argument("--wind-source", default="truth", choices=["truth", "estimate"], help="what the wind input holds, with --show-wind")
+    parser.add_argument("--estimate-noise", type=float, nargs="+", default=[0.0], help="m/s of velocity error the wind estimator works from: one value or a low and a high")
+    parser.add_argument("--estimate-smoothing", type=float, default=0.2, help="seconds of smoothing in the wind estimator")
+    parser.add_argument("--wind-blank", type=float, default=0.0, help="probability that the wind input reads zero for a whole flight")
     parser.add_argument("--single-process", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=0,
                         help="also save a snapshot of the policy every this many steps, under <out>/checkpoints")
@@ -85,6 +89,13 @@ def main() -> None:
     print(f"motor lag in training: {motor_lag}  past commands shown: {args.action_history}  wind: {wind}", flush=True)
     if args.velocity_history > 1 or args.show_wind:
         print(f"velocities shown: {args.velocity_history}  wind shown to the policy: {args.show_wind}", flush=True)
+    assert len(args.estimate_noise) in (1, 2), "--estimate-noise takes one value or a low and a high"
+    estimate_noise = args.estimate_noise[0] if len(args.estimate_noise) == 1 else tuple(args.estimate_noise)
+    wind_input = {}
+    if args.wind_source != "truth" or args.wind_blank > 0.0:
+        wind_input = {"wind_source": args.wind_source, "estimate_noise": estimate_noise,
+                      "estimate_smoothing": args.estimate_smoothing, "wind_blank": args.wind_blank}
+        print(f"wind input: {wind_input}", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
     venv = make_vec_env(
         ForestFlightEnv,
@@ -92,7 +103,7 @@ def main() -> None:
         seed=args.seed,
         env_kwargs={"density": density, "speed_limit": args.speed_limit, "fault": args.fault,
                     "motor_lag": motor_lag, "action_history": args.action_history, "wind": wind,
-                    "velocity_history": args.velocity_history, "wind_shown": args.show_wind},
+                    "velocity_history": args.velocity_history, "wind_shown": args.show_wind, **wind_input},
         vec_env_cls=vec_cls,
     )
 

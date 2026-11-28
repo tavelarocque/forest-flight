@@ -17,6 +17,7 @@ import mujoco
 import numpy as np
 
 from .controller import RateController
+from .estimator import WindEstimator
 from .forest import generate_forest
 from .model import GRAVITY, QuadParams
 from .sim import QuadSim
@@ -36,6 +37,7 @@ FAULTS = (None, "centre5", "left_half", "right_half", "random5", "random", "froz
 FROZEN_ONSET = 1.0  # s into the flight at which a "frozen" fault begins
 BLOCKED_READING = 0.2  # m reported by a "blocked" beam, whatever is really there
 GUST_SECONDS = 1.0  # how quickly a gust fades
+ESTIMATOR_LAG = 0.07  # s, the motor lag the wind estimator assumes: the figure published for the real vehicle
 
 R_PROGRESS = 1.0  # per metre of distance closed
 R_SUCCESS = 5.0
@@ -66,6 +68,10 @@ class ForestFlightEnv(gym.Env):
         action_history: int = 1,
         velocity_history: int = 1,
         wind_shown: bool = False,
+        wind_source: str = "truth",
+        estimate_noise: float | tuple[float, float] = 0.0,
+        estimate_smoothing: float = 0.2,
+        wind_blank: float = 0.0,
         range_hold: int = 1,
         range_limit: float | None = None,
         wind: float | tuple[float, float] = 0.0,
@@ -108,6 +114,16 @@ class ForestFlightEnv(gym.Env):
         wind_shown: also show the policy the wind force acting on it, in its own frame,
             as a fraction of weight. No real vehicle has this. It is for measuring how
             much a policy could gain from knowing the wind exactly.
+        Three options change what that wind input holds. They need wind_shown:
+        wind_source: "truth" (the default) or "estimate". An estimate is worked out
+            from the policy's own observation by forest_flight/estimator.py, which
+            assumes 70 ms of motor lag, and never reads the true wind.
+        estimate_noise: m/s. An independent error on every velocity reading the
+            estimator works from (the policy's own velocity input stays exact). A
+            (low, high) pair draws a new size for every flight.
+        estimate_smoothing: seconds of smoothing in the estimator.
+        wind_blank: probability that the wind input reads zero for a whole flight, as
+            if the estimator had failed. 1 blanks every flight.
         range_hold: the range sensor refreshes once every this many control steps and
             repeats its last reading in between. 3 is about 17 readings a second.
         range_limit: metres. A beam whose target is farther than this returns nothing.
@@ -144,6 +160,19 @@ class ForestFlightEnv(gym.Env):
         self._past = np.zeros((self.action_history, 4))
         self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
         self._vel_past = np.zeros((self.velocity_history - 1, 3))
+        assert wind_source in ("truth", "estimate"), f"unknown wind source {wind_source!r}"
+        self._noise_range = (tuple(float(x) for x in estimate_noise) if isinstance(estimate_noise, (tuple, list))
+                             else (float(estimate_noise), float(estimate_noise)))
+        assert len(self._noise_range) == 2 and 0.0 <= self._noise_range[0] <= self._noise_range[1]
+        assert 0.0 <= wind_blank <= 1.0 and estimate_smoothing >= 0.0
+        changed = wind_source != "truth" or self._noise_range != (0.0, 0.0) or wind_blank > 0.0
+        assert self.wind_shown or not changed, "wind_source, estimate_noise and wind_blank change the wind input, which needs wind_shown"
+        assert wind_source == "estimate" or self._noise_range == (0.0, 0.0), "estimate_noise needs wind_source='estimate'"
+        self.wind_source, self.wind_blank = wind_source, float(wind_blank)
+        self._estimator = (WindEstimator(params=params, motor_lag=ESTIMATOR_LAG, smoothing=estimate_smoothing,
+                                         control_step=1.0 / control_hz, n_ranges=params.n_ranges)
+                           if self.wind_shown and wind_source == "estimate" else None)
+        self._blank_now = False
         self._lag_alpha = params.timestep / self.motor_lag if self.motor_lag > 0.0 else 0.0
         self._motor = [params.hover_thrust] * 4
         self._held: np.ndarray | None = None
@@ -229,6 +258,14 @@ class ForestFlightEnv(gym.Env):
             direction = self._wind_rng.uniform(0.0, 2.0 * np.pi)
             self._wind_mean = self.wind * self._weight * np.array([np.cos(direction), np.sin(direction)])
             self._gust = np.zeros(2)
+        if self._estimator is not None or self.wind_blank > 0.0:
+            # Its own random stream, set by the forest, so drawing these changes nothing else about the flight.
+            draw = np.random.default_rng(self.forest_seed + 49979687)
+            noise = float(draw.uniform(*self._noise_range))
+            self._blank_now = bool(draw.random() < self.wind_blank)
+            if self._estimator is not None:
+                self._estimator.velocity_noise = noise
+                self._estimator.reset(self.forest_seed)
         self.sim.show_goal(self.goal)
 
         self._prev_action = np.zeros(4)
@@ -464,4 +501,9 @@ class ForestFlightEnv(gym.Env):
         if self.wind_shown:
             force = np.append(self._wind_mean + self._gust, 0.0) if self.wind > 0.0 else np.zeros(3)
             parts.append(rot.T @ force / self._weight)  # the wind on it right now, body frame
-        return np.concatenate(parts).astype(np.float32)
+        obs = np.concatenate(parts).astype(np.float32)
+        if self._estimator is not None:
+            obs[-3:] = self._estimator.update(obs)  # it reads velocity, tilt, spin and the last command, never the true wind
+        if self._blank_now:
+            obs[-3:] = 0.0
+        return obs
