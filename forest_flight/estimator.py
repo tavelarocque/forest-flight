@@ -174,3 +174,53 @@ class AccelWindEstimator:
         self.estimate = carried + gain * (raw - carried)
         self._spin = spin
         return self.estimate.copy()
+
+
+class WindConsistencyMonitor:
+    """Fault-detection monitor comparing two dissimilar wind estimates.
+
+    Compares a primary wind estimate (e.g., from an accelerometer) against an independent
+    reference estimate (e.g., from velocity differencing). After a brief warm-up, if the
+    two disagree by more than `threshold` (as a share of weight) for `trip_steps`
+    consecutive control steps, the monitor trips and blanks the wind input to zero so the
+    policy falls back on its velocity history.
+    """
+
+    def __init__(
+        self,
+        threshold: float = 0.15,
+        trip_steps: int = 5,
+        warmup_steps: int = 10,
+        latch: bool = True,
+    ):
+        assert threshold > 0.0 and trip_steps >= 1 and warmup_steps >= 0
+        self.threshold = float(threshold)
+        self.trip_steps = int(trip_steps)
+        self.warmup_steps = int(warmup_steps)
+        self.latch = bool(latch)
+        self.reset()
+
+    def reset(self) -> None:
+        self._step = 0
+        self._above = 0
+        self.tripped = False
+        self.trip_step: int | None = None
+
+    def check(self, primary: np.ndarray, reference: np.ndarray) -> np.ndarray:
+        """Return `primary` if consistent, or zeros if tripped."""
+        self._step += 1
+        if self.tripped and self.latch:
+            return np.zeros(3, dtype=float)
+        residual = float(np.linalg.norm(np.asarray(primary, dtype=float) - np.asarray(reference, dtype=float)))
+        if self._step > self.warmup_steps:
+            if residual > self.threshold:
+                self._above += 1
+                if self._above >= self.trip_steps:
+                    self.tripped = True
+                    if self.trip_step is None:
+                        self.trip_step = self._step
+            else:
+                self._above = 0
+                if not self.latch:
+                    self.tripped = False
+        return np.zeros(3, dtype=float) if self.tripped else np.asarray(primary, dtype=float).copy()
