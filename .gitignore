@@ -17,3 +17,4 @@ policies/long_training/*.zip
 policies/sense_wind/*.zip
 policies/both_inputs/*.zip
 policies/blank_training/*.zip
+policies/lr_decay/*.zip

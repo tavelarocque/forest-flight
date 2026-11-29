@@ -59,6 +59,8 @@ def main() -> None:
     parser.add_argument("--init", type=Path, default=None, help="continue from this policy")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--lr-schedule", default="constant", choices=["constant", "linear"],
+                        help="learning rate schedule: constant (default) or linear decay to 0")
     parser.add_argument("--speed-limit", type=float, default=2.5, help="m/s")
     parser.add_argument("--fault", default=None,
                         help='sensor fault during training, e.g. "random" for a new random fault on half the flights')
@@ -107,8 +109,12 @@ def main() -> None:
         vec_env_cls=vec_cls,
     )
 
+    lr_value = (lambda rem: args.lr * rem) if args.lr_schedule == "linear" else args.lr
+    if args.lr_schedule != "constant":
+        print(f"learning rate: {args.lr} ({args.lr_schedule})", flush=True)
+
     if args.init is not None:
-        model = PPO.load(args.init, env=venv, learning_rate=args.lr, seed=args.seed)
+        model = PPO.load(args.init, env=venv, learning_rate=lr_value, seed=args.seed)
     else:
         model = PPO(
             "MlpPolicy",
@@ -118,7 +124,7 @@ def main() -> None:
             n_epochs=5,
             gamma=0.99,
             gae_lambda=0.95,
-            learning_rate=args.lr,
+            learning_rate=lr_value,
             ent_coef=0.0,
             policy_kwargs={"net_arch": [128, 128], "log_std_init": -1.0},
             seed=args.seed,
