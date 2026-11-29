@@ -1,0 +1,31 @@
+sensor fault in training: blocked_edge
+motor lag in training: (0.03, 0.13)  past commands shown: 8  wind: (0.0, 0.15)
+velocities shown: 8  wind shown to the policy: True
+wind input: {'wind_source': 'truth', 'estimate_noise': 0.0, 'estimate_smoothing': 0.2, 'wind_blank': 0.2}
+  100,000 steps  reward  -11.57  success   0.0%  episode    95 steps    5357 steps/s
+  200,000 steps  reward   -8.59  success   5.0%  episode   278 steps    5938 steps/s
+  300,000 steps  reward    5.64  success  79.0%  episode   364 steps    6230 steps/s
+  400,000 steps  reward    8.40  success  89.0%  episode   277 steps    6407 steps/s
+  500,000 steps  reward    7.90  success  84.0%  episode   235 steps    6589 steps/s
+  600,000 steps  reward    9.36  success  89.0%  episode   257 steps    6705 steps/s
+  700,000 steps  reward    9.30  success  87.0%  episode   222 steps    6902 steps/s
+  800,000 steps  reward   11.18  success  97.0%  episode   239 steps    7076 steps/s
+  900,000 steps  reward   11.61  success  97.0%  episode   219 steps    7212 steps/s
+1,000,000 steps  reward   12.14  success  97.0%  episode   221 steps    7324 steps/s
+1,100,000 steps  reward   11.63  success  95.0%  episode   215 steps    7416 steps/s
+1,200,000 steps  reward   12.53  success  98.0%  episode   208 steps    7498 steps/s
+1,300,000 steps  reward   11.30  success  95.0%  episode   200 steps    7563 steps/s
+1,400,000 steps  reward   12.84  success  99.0%  episode   209 steps    7629 steps/s
+1,500,000 steps  reward   12.69  success  99.0%  episode   205 steps    7678 steps/s
+1,600,000 steps  reward   12.46  success  97.0%  episode   206 steps    7726 steps/s
+1,700,000 steps  reward   12.55  success  97.0%  episode   205 steps    7774 steps/s
+1,800,000 steps  reward   12.51  success  97.0%  episode   199 steps    7816 steps/s
+1,900,000 steps  reward   12.43  success  98.0%  episode   194 steps    7850 steps/s
+2,000,000 steps  reward   13.05  success 100.0%  episode   197 steps    7878 steps/s
+2,100,000 steps  reward   12.81  success  98.0%  episode   204 steps    7904 steps/s
+2,200,000 steps  reward   12.78  success  97.0%  episode   194 steps    7931 steps/s
+2,300,000 steps  reward   12.97  success  98.0%  episode   198 steps    7949 steps/s
+2,400,000 steps  reward   13.40  success  98.0%  episode   213 steps    7969 steps/s
+2,500,000 steps  reward   12.11  success  93.0%  episode   201 steps    7978 steps/s
+2,600,000 steps  reward   12.55  success  98.0%  episode   184 steps    7983 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/blank_training/run_13100/policy.zip

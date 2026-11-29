@@ -1295,12 +1295,65 @@ def m20_both() -> None:
     plt.close(fig)
 
 
+def m21_blank() -> None:
+    """Left: the three both-input groups and velocity history across the four averaged conditions. Right: average with an input, run by run."""
+    try:
+        import blank_training as m21
+        import blank_training_posthoc as post
+        import both_inputs as m20
+        _, _, _, _, s = post.load()
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no blank-training results yet, skipping m21_blank)")
+        return
+    styles = {
+        m20.HISTORY: (GREEN, "-", "o", "velocity history"),
+        m20.BOTH_EST: ("#9467bd", "-", "^", "both, trained on the estimate"),
+        m21.TB: (ORANGE, "-", "s", "both, truth with blank flights"),
+        m20.BOTH_TRUTH: (BLUE, "-", "D", "both, trained on the truth"),
+    }
+    conds = [(m20.CALM, "calm air"), (m20.W10, "wind 10%"), (m20.W20, "wind 20%"), (m20.LAG110, "wind 10%\n110 ms")]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 4.2), gridspec_kw={"width_ratios": [1.2, 1]})
+    x = np.arange(len(conds))
+    order = (m20.HISTORY, m20.BOTH_EST, m21.TB, m20.BOTH_TRUTH)
+    for j, g in enumerate(order):
+        colour, _, _, label = styles[g]
+        means = [s[g][c].mean() for c, _ in conds]
+        errs = [s[g][c].std(ddof=1) / np.sqrt(len(s[g][c])) for c, _ in conds]
+        left.bar(x + (j - 1.5) * 0.2, means, 0.2, yerr=errs, color=colour, label=label, error_kw={"lw": 1, "capsize": 2})
+    left.set_xticks(x)
+    left.set_xticklabels([l for _, l in conds], fontsize=8.5)
+    left.set_ylim(0, 100)
+    left.set_ylabel("success at density 0.80 (%)")
+    left.set_title("Four conditions in the average, estimate at 0.02 m/s", fontsize=9.5)
+    left.legend(fontsize=7, loc="upper center", ncol=2, bbox_to_anchor=(0.5, -0.18), frameon=False)
+    left.grid(axis="y", alpha=0.25)
+
+    rng = np.random.default_rng(0)
+    for i, g in enumerate(order):
+        colour, _, marker, label = styles[g]
+        vals = s[g]["average"]
+        mean = vals.mean()
+        err = vals.std(ddof=1) / np.sqrt(len(vals))
+        right.scatter(i + rng.uniform(-0.14, 0.14, len(vals)), vals, color=colour, marker=marker, s=26, alpha=0.75, zorder=3)
+        right.errorbar(i, mean, yerr=err, color="black", marker="_", ms=14, mew=2, lw=1.4, capsize=3, zorder=4)
+        right.text(i, 92.5, f"{mean:.1f}", ha="center", fontsize=8.5, color=colour, fontweight="bold")
+    right.set_xticks(range(len(order)))
+    right.set_xticklabels(["velocity\nhistory", "both,\nestimate", "both, truth\n+ blank", "both,\ntruth"], fontsize=8.5)
+    right.set_ylim(40, 98)
+    right.set_ylabel("average with an input (%)", fontsize=8.5)
+    right.set_title("Each run's average over the four conditions", fontsize=9.5)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m21_blank.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank):
         make()
         print("made", make.__name__)

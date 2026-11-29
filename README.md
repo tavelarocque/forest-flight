@@ -71,9 +71,11 @@ that gain in simulation, even with an error on every velocity reading, but this 
 has no air drag, which makes the estimate far easier than it would be in real air. One
 policy with both a velocity history and that estimate, trained on the noisy estimate,
 completes 74% of dense-forest flights in calm air (67% to 80% across ten runs) and 57%
-in a wind of 20% of weight (48% to 67%), and no longer collapses when the estimate is missing. See
-"Training with wind", "Training twice as long", "Sensing the wind", "Estimating the
-wind" and "Both inputs together". The simulated range sensor is still richer than the
+in a wind of 20% of weight (48% to 67%), and no longer collapses when the estimate is missing. A follow-up
+run on the same forests gave weak evidence that the noisy estimate during training, not
+the blank training flights, is what cost that policy skill against training on the true
+wind. See "Training with wind", "Training twice as long", "Sensing the wind",
+"Estimating the wind", "Both inputs together" and "Blank flights without noise". The simulated range sensor is still richer than the
 one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -873,6 +875,53 @@ python scripts/both_inputs.py              # train both groups, choose, test, su
 python scripts/both_inputs_posthoc.py      # the follow-up checks, from the saved results
 ```
 
+## Blank flights without noise
+
+In the previous section, training on the noisy estimate with one blank flight in five
+cost 5.5 to 7.5 points against training on the true wind wherever an input was present.
+This milestone separates those two changes by training one new group of ten runs on the
+true wind with one flight in five blank and no estimate noise (`truth_blank`, seeds 13000
+to 13900). Snapshots are chosen and tested on milestone 20's validation and test forests
+(reused on purpose to remove forest-to-forest variation, so not sealed) against milestone
+20's saved results. Hypotheses are in `docs/prereg_m21.md`, committed before the run.
+Tables are in `results/blank_training/` and the walkthrough is `docs/m21_blank_training.pdf`.
+
+| Group (wind input: estimate 0.02 m/s) | Calm | Wind 10% | Wind 20% | Wind 10%, 110 ms | Average with an input | Wind 20%, blank |
+| --- | --- | --- | --- | --- | --- | --- |
+| Velocity history (10) | 74.8% | 67.7% | 48.3% | 63.0% | 63.5% | (48.3%) |
+| Both, trained on the estimate (10) | 74.0% | 70.2% | 56.9% | 65.3% | 66.6% | 41.7% |
+| Both, truth with blank flights (10) | 79.0% | 73.6% | 63.0% | 69.1% | 71.2% | 41.4% |
+| Both, trained on the truth (10) | 79.6% | 77.1% | 62.9% | 72.8% | 73.1% | 40.7% |
+
+Mean of ten runs per group on 200 reused test forests per cell, 70 ms of motor lag unless
+stated. Across the ten `truth_blank` runs, success ranged from 72.0% to 88.5% in calm air,
+56.5% to 77.0% in a 20% wind, 35.0% to 49.0% blank in a 20% wind, and 66.0% to 81.0% on
+the average with an input.
+
+![Four averaged conditions for the velocity history and the three both-input groups, and each run's average with an input.](docs/figures/m21_blank.png)
+
+- Seven of eight predictions held.
+- On the average with an input, `truth_blank` is 4.6 points above `both_estimate` (standard
+  error 2.2) and 1.9 points below `both_truth` (3.4). The pre-registered readout that noise
+  in the estimate, not blank flights, cost `both_estimate` its skill came out yes. Because
+  each bar is about one standard error, this is weak evidence (1,108 of 20,000 random deals
+  match the +4.6 gap).
+- Predicted and wrong: that blank flights would reduce the paired cost of a missing input
+  in a 20% wind by at least 3 points. It cost `truth_blank` 21.6 points against 22.1 for
+  `both_truth` (+0.55, standard error 3.1). `both_estimate`'s smaller paired drop (15.2)
+  came from its lower score with an input, not from flying better when blank.
+- Sparse-forest and blocked-sensor skill stayed intact: 99.6% in sparse forest with 10%
+  wind, 10 of 10 runs coping with the left five beams blocked.
+- Found afterwards, exploratory: `truth_blank` had a tighter run-to-run spread (sd 5.2 on
+  the average) than `both_truth` (sd 9.2).
+- Limits: reused forests (not sealed), ten runs, no air drag in the simulator, and the
+  fourth corner (noise without blank flights) was not trained.
+
+```bash
+python scripts/blank_training.py              # train truth_blank, choose, test, summarise
+python scripts/blank_training_posthoc.py      # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -889,7 +938,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf` and `m20_both_inputs.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf` and `m21_blank_training.pdf`.
 
 ## Quickstart
 
@@ -902,7 +951,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 86 tests (7 need the C++ library built)
+pytest                                                    # 89 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -981,6 +1030,8 @@ scripts/
   estimate_wind_posthoc.py  follow-up checks on the wind estimate, and a check of the smoothing time
   both_inputs.py  the velocity history and the wind input in one policy, trained on the truth and on the estimate
   both_inputs_posthoc.py  follow-up checks on the both-inputs result
+  blank_training.py  ten runs trained on the true wind with one blank flight in five, no estimate noise
+  blank_training_posthoc.py  follow-up checks on the blank-training result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -999,13 +1050,14 @@ policies/
   long_training/  ten runs of twenty snapshots trained twice as long
   sense_wind/     twenty runs of ten snapshots with a velocity history or the wind as input
   both_inputs/    twenty runs of ten snapshots with both inputs
-                  (snapshot files are left out of git, about 930 MB. The scripts rebuild
+  blank_training/ ten runs of ten snapshots trained on the true wind with blank flights
+                  (snapshot files are left out of git, about 994 MB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m20_both_inputs.pdf               prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m20                            hypotheses written before the runs
+  m1_simulator.pdf ... m21_blank_training.pdf            prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m21                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
 tests/           89 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
@@ -1024,21 +1076,17 @@ tests/           89 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Separate the two changes in the policy trained on the estimate. It did worse than the
-   same policy trained on the true wind wherever it had an input, and two things changed
-   together: the noisy input and the blank flights. One group of ten runs trained on the
-   true wind with blank flights and no noise tells them apart.
-2. An accelerometer in place of differenced velocity for the wind estimate, with drag in
+1. An accelerometer in place of differenced velocity for the wind estimate, with drag in
    the simulator so that the estimate is no longer exact by construction. Test an input
    that fails partway through a flight or gives a wrong value, not only a blank one.
-3. A decaying learning rate. Late in training the policy wanders by several points from
+2. A decaying learning rate. Late in training the policy wanders by several points from
    one snapshot to the next without improving on average.
-4. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
+3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
    On hold, with the hardware path, until there is hardware to check it against.
-5. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
+4. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
    timing, wind, velocity estimation error) so the realism strengths stop being guesses.
-6. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
+5. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
    unreliable (a health flag per beam, or memory) and train with dead beams again.
-7. Run the C++ policy against a real autopilot stack in software-in-the-loop.
+6. Run the C++ policy against a real autopilot stack in software-in-the-loop.
