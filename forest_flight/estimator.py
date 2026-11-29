@@ -100,3 +100,77 @@ class WindEstimator:
         self.estimate = carried + gain * (raw - carried)
         self._velocity, self._spin = velocity, spin
         return self.estimate.copy()
+
+
+class AccelWindEstimator:
+    """Estimates the horizontal outside force from a body-frame accelerometer and modelled thrust.
+
+    An accelerometer measures specific force: (thrust + outside forces) / mass, with gravity
+    already removed. Subtracting the modelled thrust along body +z leaves all non-thrust
+    forces (wind plus aerodynamic drag, if present) without differencing velocity.
+    """
+
+    def __init__(
+        self,
+        params: QuadParams = QuadParams(),
+        motor_lag: float = 0.07,
+        smoothing: float = 0.2,
+        accel_noise: float = 0.0,
+        accel_bias: float = 0.0,
+        control_step: float = 0.02,
+        n_ranges: int | None = None,
+    ):
+        """
+        motor_lag: motor time constant the estimator believes, in seconds.
+        smoothing: low-pass filter time constant in seconds (0 is none).
+        accel_noise: standard deviation of independent white noise per axis per reading (m/s^2).
+        accel_bias: standard deviation of a constant per-flight bias drawn per axis at reset (m/s^2).
+        """
+        self.params = params
+        self.motor_lag = float(motor_lag)
+        self.smoothing = float(smoothing)
+        self.accel_noise = float(accel_noise)
+        self.accel_bias = float(accel_bias)
+        self.dt = float(control_step)
+        self.weight = params.mass * G
+        self.substeps = int(round(control_step / params.timestep))
+        self.command_at = LAST_COMMAND + (params.n_ranges if n_ranges is None else n_ranges)
+        self.reset()
+
+    def reset(self, seed: int = 0) -> None:
+        self._rng = np.random.default_rng(seed + 67867967)
+        self._bias = self._rng.normal(0.0, self.accel_bias, 3) if self.accel_bias > 0.0 else np.zeros(3)
+        self._spin = None
+        self._thrust = self.weight
+        self.estimate = np.zeros(3)
+
+    def update(self, obs: np.ndarray, specific_force: np.ndarray) -> np.ndarray:
+        """Update with the newest observation and body-frame specific force (m/s^2)."""
+        reading = np.asarray(specific_force, dtype=float) + self._bias
+        if self.accel_noise > 0.0:
+            reading = reading + self._rng.normal(0.0, self.accel_noise, 3)
+        down = np.asarray(obs[DOWN], dtype=float)
+        spin = np.asarray(obs[SPIN], dtype=float) * SPIN_SCALE
+        if self._spin is None:
+            self._spin = spin
+            return self.estimate.copy()
+
+        asked = self.weight * (1.0 + float(np.clip(obs[self.command_at], -1.0, 1.0)))
+        if self.motor_lag > 0.0:
+            alpha = self.params.timestep / self.motor_lag
+            for _ in range(self.substeps):
+                self._thrust += alpha * (asked - self._thrust)
+            thrust = self._thrust
+        else:
+            thrust = self._thrust = asked
+
+        push = reading - np.array([0.0, 0.0, thrust / self.params.mass])
+        raw = push / G
+        raw -= np.dot(raw, down) * down
+
+        turned = 0.5 * (spin + self._spin) * self.dt
+        carried = _turn(self.estimate, -turned)
+        gain = self.dt / (self.smoothing + self.dt) if self.smoothing > 0.0 else 1.0
+        self.estimate = carried + gain * (raw - carried)
+        self._spin = spin
+        return self.estimate.copy()

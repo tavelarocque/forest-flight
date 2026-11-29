@@ -75,6 +75,7 @@ class ForestFlightEnv(gym.Env):
         range_hold: int = 1,
         range_limit: float | None = None,
         wind: float | tuple[float, float] = 0.0,
+        drag: float = 0.0,
         mass_error: float = 0.0,
         params: QuadParams = QuadParams(),
     ):
@@ -153,9 +154,9 @@ class ForestFlightEnv(gym.Env):
         if self._wind_range is not None:
             assert len(self._wind_range) == 2 and 0.0 <= self._wind_range[0] <= self._wind_range[1]
             wind = self._wind_range[1]
-        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and action_history >= 1 and velocity_history >= 1
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and action_history >= 1 and velocity_history >= 1
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
-        self.wind, self.mass_error = float(wind), float(mass_error)
+        self.wind, self.drag, self.mass_error = float(wind), float(drag), float(mass_error)
         self.action_history = int(action_history)
         self._past = np.zeros((self.action_history, 4))
         self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
@@ -297,7 +298,16 @@ class ForestFlightEnv(gym.Env):
         rows = self._mixer_rows
         f_max = self.params.max_thrust
         alpha, motor = self._lag_alpha, self._motor
+        drag_k = self.drag * self.params.mass * (1.0 + self.mass_error)
+        body = sim._body
+        xfrc = data.xfrc_applied
+        wx_f = float(self._wind_mean[0] + self._gust[0]) if self.wind > 0.0 else 0.0
+        wy_f = float(self._wind_mean[1] + self._gust[1]) if self.wind > 0.0 else 0.0
         for _ in range(self.substeps):
+            if drag_k:
+                xfrc[body, 0] = wx_f - drag_k * float(qvel[0])
+                xfrc[body, 1] = wy_f - drag_k * float(qvel[1])
+                xfrc[body, 2] = -drag_k * float(qvel[2])
             wx, wy, wz = float(qvel[3]), float(qvel[4]), float(qvel[5])
             tx = kx * (rx - wx) + (wy * jz * wz - wz * jy * wy)
             ty = ky * (ry - wy) + (wz * jx * wx - wx * jz * wz)
@@ -327,7 +337,17 @@ class ForestFlightEnv(gym.Env):
     def _advance(self, thrust_fn: Callable[[QuadSim], np.ndarray]) -> bool:
         sim = self.sim
         alpha, motor, f_max = self._lag_alpha, self._motor, self.params.max_thrust
+        drag_k = self.drag * self.params.mass * (1.0 + self.mass_error)
+        body = sim._body
+        xfrc = sim.data.xfrc_applied
+        qvel = sim.data.qvel
+        wx_f = float(self._wind_mean[0] + self._gust[0]) if self.wind > 0.0 else 0.0
+        wy_f = float(self._wind_mean[1] + self._gust[1]) if self.wind > 0.0 else 0.0
         for _ in range(self.substeps):
+            if drag_k:
+                xfrc[body, 0] = wx_f - drag_k * float(qvel[0])
+                xfrc[body, 1] = wy_f - drag_k * float(qvel[1])
+                xfrc[body, 2] = -drag_k * float(qvel[2])
             thrusts = thrust_fn(sim)
             if alpha:
                 for i in range(4):
@@ -346,6 +366,15 @@ class ForestFlightEnv(gym.Env):
         sd = 0.5 * self.wind * self._weight
         self._gust += -self._gust * dt / GUST_SECONDS + sd * np.sqrt(2.0 * dt / GUST_SECONDS) * self._wind_rng.normal(size=2)
         self.sim.data.xfrc_applied[self.sim._body, :2] = self._wind_mean + self._gust
+
+    @property
+    def specific_force(self) -> np.ndarray:
+        """Body-frame specific force (m/s^2) an ideal on-board accelerometer would read right now."""
+        sim = self.sim
+        mass = self.params.mass * (1.0 + self.mass_error)
+        thrust_z = float(np.sum(sim.data.ctrl)) if self._steps > 0 else self._weight
+        ext_body = sim.rot.T @ sim.data.xfrc_applied[sim._body, :3]
+        return (np.array([0.0, 0.0, thrust_z]) + ext_body) / mass
 
     def _finish_step(self, action: np.ndarray, crashed: bool):
         self._steps += 1
