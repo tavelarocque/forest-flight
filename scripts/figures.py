@@ -1411,12 +1411,63 @@ def m22_drag_accel() -> None:
     plt.close(fig)
 
 
+def m23_lr_decay() -> None:
+    """Left: snapshot-by-snapshot learning curves (1 to 20) for constant_lr vs linear_lr. Right: chosen vs last snapshot."""
+    try:
+        import long_training as m17
+        import lr_decay_posthoc as post
+        lin, _, const, _ = post.load()
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no lr-decay results yet, skipping m23_lr_decay)")
+        return
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.6, 4.3), gridspec_kw={"width_ratios": [1.3, 1]})
+    k = np.arange(1, 21)
+    for grp, colour, label in ((const, "grey", "constant LR (M17)"), (lin, GREEN, "linear LR decay")):
+        m_w = grp["dense"].mean(axis=0)
+        e_w = grp["dense"].std(axis=0, ddof=1) / np.sqrt(len(grp["dense"]))
+        left.fill_between(k, m_w - e_w, m_w + e_w, color=colour, alpha=0.15, lw=0)
+        left.plot(k, m_w, color=colour, marker="o", ms=3.2, lw=1.6, label=f"{label}, wind 10%")
+        left.plot(k, grp["calm"].mean(axis=0), color=colour, ls="--", lw=1.2, label=f"{label}, calm")
+    left.axvline(10.5, color="black", lw=0.8, ls=":")
+    left.text(10.7, 5, "second half", fontsize=7.5, ha="left")
+    left.set_xticks(range(2, 21, 2))
+    left.set_xlabel("snapshot (one every 260,000 training steps)", fontsize=8.5)
+    left.set_ylabel("success at density 0.80, 70 ms lag (%)", fontsize=8.5)
+    left.set_ylim(0, 100)
+    left.set_title("Mean of ten runs across training", fontsize=9.5)
+    left.legend(fontsize=7, loc="lower right", frameon=False)
+    left.grid(alpha=0.25)
+
+    conds = [(m17.DENSE, "wind 10%"), (m17.CALM, "calm air"), (m17.STRONG, "wind 20%"), (m17.LONG_LAG, "calm\n110 ms")]
+    x = np.arange(len(conds))
+    bars = [
+        (const, "Last snapshot", "#b0b0b0", "constant LR, last"),
+        (const, "Chosen", "grey", "constant LR, chosen"),
+        (lin, "Last snapshot", "#8fd18f", "linear LR, last"),
+        (lin, "Chosen", GREEN, "linear LR, chosen"),
+    ]
+    for j, (grp, rule, colour, label) in enumerate(bars):
+        means = [grp["kept"][rule][c].mean() for c, _ in conds]
+        errs = [grp["kept"][rule][c].std(ddof=1) / np.sqrt(len(grp["kept"][rule][c])) for c, _ in conds]
+        right.bar(x + (j - 1.5) * 0.2, means, 0.2, yerr=errs, color=colour, label=label, error_kw={"lw": 1, "capsize": 2})
+    right.set_xticks(x)
+    right.set_xticklabels([l for _, l in conds], fontsize=8.5)
+    right.set_ylim(0, 100)
+    right.set_ylabel("success at density 0.80 (%)", fontsize=8.5)
+    right.set_title("Last snapshot vs chosen snapshot", fontsize=9.5)
+    right.legend(fontsize=7, loc="upper center", ncol=2, bbox_to_anchor=(0.5, -0.18), frameon=False)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m23_lr_decay.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay):
         make()
         print("made", make.__name__)

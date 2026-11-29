@@ -78,9 +78,12 @@ wind. With linear aerodynamic drag (0.25 s^-1) added to the simulator and a nois
 body-frame accelerometer estimator replacing velocity differencing, the estimate still
 adds 11 points over the velocity history in a 20% wind (65% against 54%, 59% to 78%
 across ten runs) while staying level in calm air, though a sign-flipped wind input
-collapses performance to 23%. See "Training with wind", "Training twice as long",
-"Sensing the wind", "Estimating the wind", "Both inputs together", "Blank flights
-without noise" and "Air drag and an accelerometer wind estimate". The simulated range sensor is still richer than the
+collapses performance to 23%. Separately, linearly decaying the PPO learning rate from 3e-4 to 0 over 5.2 million
+steps on the milestone 17 recipe lifted the final snapshot from 53% to 70% in a 10% wind
+(61% to 82% across ten runs) and collapsed the gap between chosen and final snapshots
+from 13.2 to 0.2 points. See "Training with wind", "Training twice as long", "Sensing
+the wind", "Estimating the wind", "Both inputs together", "Blank flights without noise",
+"Air drag and an accelerometer wind estimate" and "A decaying learning rate". The simulated range sensor is still richer than the
 one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -974,6 +977,53 @@ python scripts/drag_accel.py                  # fly all 350 sealed cells, summar
 python scripts/drag_accel_posthoc.py          # the follow-up checks, from the saved results
 ```
 
+## A decaying learning rate
+
+Across milestones 9 to 17, dense-forest skill wandered widely late in training while
+average performance stayed flat, leaving the final snapshot 13.2 points below the chosen
+snapshot in milestone 17. This milestone makes one change to milestone 17's 5.2-million-step
+recipe: linearly decaying the PPO learning rate from `3e-4` to `0` (`--lr-schedule linear`).
+Ten new runs (`linear_lr`, seeds 14000 to 14900, 20 snapshots each) are compared with
+milestone 17's ten constant-LR runs on milestone 17's validation (17,000,000) and test
+(18,000,000) forests (reused on purpose, so not sealed). Hypotheses are in
+`docs/prereg_m23.md`, committed before the run. Tables are in `results/lr_decay/` and the
+walkthrough is `docs/m23_lr_decay.pdf`.
+
+| Group | Snapshot | Dense, wind 10% | Dense, calm | Dense, wind 20% | Dense, calm, 110 ms | Second-half span |
+| --- | --- | --- | --- | --- | --- | --- |
+| Constant LR (M17, 10) | Last snapshot | 53.1% | 63.0% | 35.0% | 57.1% | 26.1 |
+| Constant LR (M17, 10) | Chosen | 66.4% | 75.5% | 43.5% | 74.0% | |
+| Linear LR decay (10) | Last snapshot | 70.3% | 81.8% | 48.0% | 74.9% | 17.2 |
+| Linear LR decay (10) | Chosen | 70.6% | 83.5% | 48.4% | 78.8% | |
+
+Mean of ten runs per group on 200 reused test forests per cell, 70 ms of motor lag unless
+stated. Across the ten `linear_lr` runs, final snapshots ranged from 60.5% to 82.0% in
+10% wind and 73.0% to 93.5% in calm air.
+
+![Mean dense-forest success across snapshots 1 to 20 for constant LR vs linear LR decay, and last vs chosen snapshots across four conditions.](docs/figures/m23_lr_decay.png)
+
+- Seven of eight predictions held.
+- The final snapshot jumped from 53.1% to 70.3% in a 10% wind (+17.2, SE 4.1; 11 of
+  20,000 random deals) and from 63.0% to 81.8% in calm air (+18.8, SE 5.1), and the gap
+  between chosen and final snapshots collapsed from +13.2 to +0.2 (SE 1.2). Pre-registered
+  readout (removes the need for checkpoint selection): yes.
+- Predicted and wrong (narrowly): R1 required second-half mean step-to-step change to
+  drop by at least 3.0 points; it dropped by 2.70 points (5.0 vs 7.7, SE 0.8), so the
+  first readout (a constant learning rate is a major cause of late-training wander) is
+  strictly no even though second-half span fell by 8.95 points (17.2 vs 26.1, R2 held).
+  Exploratory split: `linear_lr` was still climbing in snapshots 11 to 15 (`|step|=6.2`),
+  then settled in snapshots 16 to 20 (`|step|=4.4` vs `7.2`).
+- A 10% wind still costs `linear_lr`'s chosen snapshot 12.9 points against calm air
+  (83.5% vs 70.6%), confirming sensing is still the wind bottleneck. Sparse-forest (99.0%)
+  and blocked-sensor skill (10 of 10 runs) stayed intact.
+- Limits: reused milestone 17 forests (not sealed), one schedule (`3e-4` to `0`) and one
+  recipe (no velocity history, no wind input, no air drag).
+
+```bash
+python scripts/lr_decay.py                    # train linear_lr, fly, summarise
+python scripts/lr_decay_posthoc.py            # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -990,7 +1040,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf` and `m22_drag_accel.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf` and `m23_lr_decay.pdf`.
 
 ## Quickstart
 
@@ -1003,7 +1053,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 95 tests (7 need the C++ library built)
+pytest                                                    # 97 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1086,6 +1136,8 @@ scripts/
   blank_training_posthoc.py  follow-up checks on the blank-training result
   drag_accel.py  air drag, body-frame accelerometer wind estimate, and partial or wrong inputs (no retraining)
   drag_accel_posthoc.py  follow-up checks on the drag and accelerometer result
+  lr_decay.py    ten runs of 5.2 million steps with linear learning-rate decay against milestone 17
+  lr_decay_posthoc.py  follow-up checks on the learning-rate decay result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1105,16 +1157,17 @@ policies/
   sense_wind/     twenty runs of ten snapshots with a velocity history or the wind as input
   both_inputs/    twenty runs of ten snapshots with both inputs
   blank_training/ ten runs of ten snapshots trained on the true wind with blank flights
-                  (snapshot files are left out of git, about 994 MB. The scripts rebuild
+  lr_decay/       ten runs of twenty snapshots trained with linear learning-rate decay
+                  (snapshot files are left out of git, about 1.12 GB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m22_drag_accel.pdf                prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m22                            hypotheses written before the runs
+  m1_simulator.pdf ... m23_lr_decay.pdf                  prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m23                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           95 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           97 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1130,11 +1183,11 @@ tests/           95 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. A decaying learning rate. Late in training the policy wanders by several points from
-   one snapshot to the next without improving on average.
-2. Guarding against an actively wrong wind estimate (consistency check against the
+1. Guarding against an actively wrong wind estimate (consistency check against the
    velocity history, or training with corrupted wind inputs), after milestone 22 showed
    sign-flipped estimates collapse success to 17% to 23%.
+2. Combine linear learning-rate decay with the both-inputs recipe (and test under air drag
+   and accelerometer estimation).
 3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
