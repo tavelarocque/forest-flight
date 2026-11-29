@@ -81,10 +81,15 @@ across ten runs) while staying level in calm air, though a sign-flipped wind inp
 collapses performance to 23%. Separately, linearly decaying the PPO learning rate from 3e-4 to 0 over 5.2 million
 steps on the milestone 17 recipe lifted the final snapshot from 53% to 70% in a 10% wind
 (61% to 82% across ten runs) and collapsed the gap between chosen and final snapshots
-from 13.2 to 0.2 points. See "Training with wind", "Training twice as long", "Sensing
-the wind", "Estimating the wind", "Both inputs together", "Blank flights without noise",
-"Air drag and an accelerometer wind estimate" and "A decaying learning rate". The simulated range sensor is still richer than the
-one the real vehicle carries.
+from 13.2 to 0.2 points. A run-time consistency monitor comparing the accelerometer wind
+estimate against a velocity-differenced reference caused zero false alarms in normal
+flight and rescued sign-flipped inputs from 21% to 40% (27% to 48% across ten runs) and
+mid-flight flips from 28% to 46%, while costing 5.6 points on frozen sensors and leaving
+large constant bias near the 41% blank floor. See "Training with wind", "Training twice
+as long", "Sensing the wind", "Estimating the wind", "Both inputs together", "Blank
+flights without noise", "Air drag and an accelerometer wind estimate", "A decaying
+learning rate" and "A dissimilar-sensor wind consistency monitor". The simulated range
+sensor is still richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -1024,6 +1029,63 @@ python scripts/lr_decay.py                    # train linear_lr, fly, summarise
 python scripts/lr_decay_posthoc.py            # the follow-up checks, from the saved results
 ```
 
+## A dissimilar-sensor wind consistency monitor
+
+Milestone 22 showed that blank-input resilience does not cover an actively wrong wind
+estimate: a sign-flipped accelerometer input (`-imu`) collapsed `both_estimate` to 23%
+under linear drag (`0.25 s^-1`). This milestone tests a run-time fault-detection and
+isolation check with no retraining. `WindConsistencyMonitor` in
+`forest_flight/estimator.py` compares the primary accelerometer estimate
+(`AccelWindEstimator`, noise `0.3 m/s^2`, bias `0.2 m/s^2`, smoothing `0.2 s`) against
+an independent velocity-differenced reference (`WindEstimator`, noise `0.02 m/s`,
+smoothing `0.2 s`). After a 10-step warm-up (0.20 s), if the two disagree by more than
+`0.15` of weight for 5 consecutive steps (0.10 s), the monitor latches and blanks the
+wind input to `0.0`. `both_estimate` (10), `both_truth` (10) and `history` (10) flew 200
+sealed forests per cell from seed 28,000,000 across normal air and four failure modes.
+Hypotheses are in `docs/prereg_m24.md`, committed before the run. Tables are in
+`results/wind_monitor/` and the walkthrough is `docs/m24_wind_monitor.pdf`.
+
+| Condition (`both_estimate`, 10 runs) | Unmonitored | Monitored | Difference (SE) | Trip rate | Monitored range |
+| --- | --- | --- | --- | --- | --- |
+| Calm, IMU | 77.7% | 77.7% | +0.0 (0.0) | 0.0% | 68.0% to 83.0% |
+| Wind 20%, IMU | 63.4% | 63.4% | +0.0 (0.0) | 0.0% | 57.0% to 78.5% |
+| Wind 20%, flipped (`-imu`) | 20.6% | 39.8% | +19.1 (1.4) | 99.8% | 26.5% to 47.5% |
+| Wind 20%, large bias (`+0.30`) | 43.0% | 40.8% | -2.3 (1.7) | 100.0% | 28.5% to 51.5% |
+| Wind 20%, mid-flight flip (1.5 s) | 28.3% | 46.0% | +17.6 (1.2) | 90.5% | 34.0% to 53.5% |
+| Wind 20%, frozen (1.0 s) | 55.5% | 50.0% | -5.6 (1.0) | 76.3% | 36.5% to 58.0% |
+| Wind 20%, whole-flight blank (floor) | 41.2% | 41.2% | | | 32.0% to 49.5% |
+
+Mean of ten policies on 200 sealed forests per cell, density 0.80, 70 ms motor lag,
+linear drag `0.25 s^-1`. `both_truth` followed the same pattern (0.0% false trips in
+calm at 81.1% and wind 20% at 65.2%; flipped 15.6% to 39.8%, +24.2 SE 1.6; mid-flight
+flip 24.9% to 46.1%; large bias 38.8% to 39.5%; frozen 54.5% to 48.6%; blank floor
+41.2%). `history` (no wind input) scored 76.5% calm and 50.8% in 20% wind.
+
+![Unmonitored vs monitored success for both_estimate and both_truth across normal air and four fault modes, with trip rates and the blank floor.](docs/figures/m24_wind_monitor.png)
+
+- Seven of eight predictions held.
+- Zero false trips in normal flight: 0.0% trips and 0.0-point cost in both calm air and
+  20% wind across all 4,000 normal flights per group (M1 and M2 held).
+- Large rescues on sign flips: flipped wind rose from 20.6% to 39.8% (+19.1, SE 1.4;
+  99.8% trips, within 1.5 points of the 41.2% blank floor; M3 and M4 held), and
+  mid-flight flip at 1.5 s rose from 28.3% to 46.0% (+17.6, SE 1.2; M6 held).
+  `both_truth` flipped rose from 15.6% to 39.8% (+24.2, SE 1.6; M8 held).
+- Predicted and wrong (M5): large constant bias (`+0.30` of weight) tripped 100.0% of
+  flights and landed on the blank floor (40.8%), but unmonitored `+0.30` bias was
+  already 43.0% (range 26.5% to 51.5%), slightly above the blank floor (-2.3, SE 1.7).
+  Because M5 missed, the pre-registered readout (neutralises actively wrong wind inputs
+  at negligible cost in normal flight, requiring M1, M2, M3 and M5) is strictly no.
+- Real trade-off on stale-sensor failures (M7 held, readout yes): on a frozen sensor at
+  1.0 s, blanking tripped 76.3% of flights and cost 5.6 points (55.5% to 50.0%, SE 1.0).
+- Limits: assumes the velocity observer is independent of the accelerometer fault
+  (common-mode thrust or tilt faults affect both), exact policy velocity, linear drag
+  only (`0.25 s^-1`), and blanking cannot exceed the 41% blank floor.
+
+```bash
+python scripts/wind_monitor.py                # fly all 280 sealed cells, summarise
+python scripts/wind_monitor_posthoc.py        # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1040,7 +1102,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf` and `m23_lr_decay.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf` and `m24_wind_monitor.pdf`.
 
 ## Quickstart
 
@@ -1053,7 +1115,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 97 tests (7 need the C++ library built)
+pytest                                                    # 100 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1088,7 +1150,7 @@ forest_flight/
   sim.py         step the physics, read state, ranges, collisions
   forest.py      seeded random forest generator
   env.py         the Gymnasium environment: observation, action, reward, episode rules
-  estimator.py   works the wind force out from the policy's own observation
+  estimator.py   wind estimators (velocity-differenced and IMU accelerometer) and consistency monitor
   evaluate.py    scoring harness
   pilots.py      classical pilots: blind straight line, and gap-seeking sense-and-avoid
   policy.py      load a trained policy
@@ -1138,6 +1200,8 @@ scripts/
   drag_accel_posthoc.py  follow-up checks on the drag and accelerometer result
   lr_decay.py    ten runs of 5.2 million steps with linear learning-rate decay against milestone 17
   lr_decay_posthoc.py  follow-up checks on the learning-rate decay result
+  wind_monitor.py  dissimilar-sensor wind consistency monitor across normal air and four fault modes
+  wind_monitor_posthoc.py  follow-up checks on the wind consistency monitor result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1163,11 +1227,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m23_lr_decay.pdf                  prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m23                            hypotheses written before the runs
+  m1_simulator.pdf ... m24_wind_monitor.pdf              prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m24                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           97 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           100 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1183,11 +1247,12 @@ tests/           97 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. Guarding against an actively wrong wind estimate (consistency check against the
-   velocity history, or training with corrupted wind inputs), after milestone 22 showed
-   sign-flipped estimates collapse success to 17% to 23%.
-2. Combine linear learning-rate decay with the both-inputs recipe (and test under air drag
-   and accelerometer estimation).
+1. Combine linear learning-rate decay with the both-inputs recipe and linear aerodynamic
+   drag (unified recipe trained end to end with the accelerometer estimator).
+2. Switching to the velocity-differenced reference (or a higher threshold / non-latching
+   reset) when the consistency monitor trips, instead of blanking to zero, to see whether
+   monitored performance can beat the 41% blank floor without losing the frozen-sensor
+   trade-off.
 3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.

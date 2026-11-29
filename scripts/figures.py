@@ -1462,12 +1462,66 @@ def m23_lr_decay() -> None:
     plt.close(fig)
 
 
+def m24_wind_monitor() -> None:
+    """Left: both_estimate unmonitored vs monitored across normal air and four faults. Right: both_truth."""
+    try:
+        import wind_monitor as m24
+        policies = m24.chosen_policies()
+        loaded, _ = m24.load(ROOT / "results" / "wind_monitor", policies)
+        if loaded is None:
+            raise FileNotFoundError
+        s, trips = loaded
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no wind-monitor results yet, skipping m24_wind_monitor)")
+        return
+    conds = [
+        ("calm", m24.CALM_RAW, m24.CALM_MON),
+        ("wind 20%", m24.W20_RAW, m24.W20_MON),
+        ("flipped\n(-imu)", m24.FLIP_RAW, m24.FLIP_MON),
+        ("large bias\n(+0.30)", m24.BIAS_RAW, m24.BIAS_MON),
+        ("mid-flip\n(1.5 s)", m24.MFLIP_RAW, m24.MFLIP_MON),
+        ("frozen\n(1.0 s)", m24.FRZ_RAW, m24.FRZ_MON),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.4), sharey=True)
+    x = np.arange(len(conds))
+    w = 0.36
+    for ax, g, title in (
+        (axes[0], m24.BOTH_EST, "both, trained on the estimate"),
+        (axes[1], m24.BOTH_TRUTH, "both, trained on the truth"),
+    ):
+        raw_m = [s[g][r].mean() for _, r, _ in conds]
+        raw_e = [s[g][r].std(ddof=1) / np.sqrt(len(s[g][r])) for _, r, _ in conds]
+        mon_m = [s[g][m].mean() for _, _, m in conds]
+        mon_e = [s[g][m].std(ddof=1) / np.sqrt(len(s[g][m])) for _, _, m in conds]
+        tr = [trips[g][m].mean() for _, _, m in conds]
+
+        ax.bar(x - w / 2, raw_m, w, yerr=raw_e, color="#9a9a9a", label="unmonitored", error_kw={"lw": 1, "capsize": 2})
+        ax.bar(x + w / 2, mon_m, w, yerr=mon_e, color=GREEN, label="monitored", error_kw={"lw": 1, "capsize": 2})
+        blank_lvl = s[g][m24.W20_BLANK].mean()
+        ax.axhline(blank_lvl, color="#c44e52", ls="--", lw=1.1, label=f"blank floor ({blank_lvl:.1f}%)")
+        hist_lvl = s[m24.HISTORY][m24.W20_RAW].mean()
+        ax.axhline(hist_lvl, color="#4c72b0", ls=":", lw=1.1, label=f"history, wind 20% ({hist_lvl:.1f}%)")
+        for i, (mval, merr, tval) in enumerate(zip(mon_m, mon_e, tr)):
+            ax.text(x[i] + w / 2, mval + merr + 1.8, f"{tval:.0f}%", ha="center", va="bottom", fontsize=7.2, color="#1f4d1f")
+        ax.set_xticks(x)
+        ax.set_xticklabels([l for l, _, _ in conds], fontsize=8)
+        ax.set_ylim(0, 100)
+        ax.set_title(title, fontsize=9.5)
+        ax.grid(axis="y", alpha=0.25)
+    axes[0].set_ylabel("success at density 0.80, drag 0.25 s^-1 (%)", fontsize=8.5)
+    axes[0].legend(fontsize=7.3, loc="upper right", frameon=False)
+    fig.text(0.5, 0.01, "Green labels above monitored bars show monitor trip rate (% of flights).", ha="center", fontsize=7.5, color="#333333")
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(FIG / "m24_wind_monitor.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor):
         make()
         print("made", make.__name__)
