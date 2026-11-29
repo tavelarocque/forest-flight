@@ -74,8 +74,13 @@ completes 74% of dense-forest flights in calm air (67% to 80% across ten runs) a
 in a wind of 20% of weight (48% to 67%), and no longer collapses when the estimate is missing. A follow-up
 run on the same forests gave weak evidence that the noisy estimate during training, not
 the blank training flights, is what cost that policy skill against training on the true
-wind. See "Training with wind", "Training twice as long", "Sensing the wind",
-"Estimating the wind", "Both inputs together" and "Blank flights without noise". The simulated range sensor is still richer than the
+wind. With linear aerodynamic drag (0.25 s^-1) added to the simulator and a noisy
+body-frame accelerometer estimator replacing velocity differencing, the estimate still
+adds 11 points over the velocity history in a 20% wind (65% against 54%, 59% to 78%
+across ten runs) while staying level in calm air, though a sign-flipped wind input
+collapses performance to 23%. See "Training with wind", "Training twice as long",
+"Sensing the wind", "Estimating the wind", "Both inputs together", "Blank flights
+without noise" and "Air drag and an accelerometer wind estimate". The simulated range sensor is still richer than the
 one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -922,6 +927,53 @@ python scripts/blank_training.py              # train truth_blank, choose, test,
 python scripts/blank_training_posthoc.py      # the follow-up checks, from the saved results
 ```
 
+## Air drag and an accelerometer wind estimate
+
+Milestones 19 to 21 ran without air drag, used velocity differencing instead of an
+accelerometer, and tested only a whole-flight blank input as a failure mode. This
+milestone adds linear aerodynamic drag (`0.25 s^-1`) to the simulator, replaces velocity
+differencing with a body-frame accelerometer estimator (`AccelWindEstimator`, noise
+`0.3 m/s^2`, per-flight bias `0.2 m/s^2`, smoothing `0.2 s`), and tests mid-flight blank
+(1.5 s), frozen (1.0 s) and sign-flipped (`-imu`) failure modes on 200 sealed forests per
+cell from seed 27,000,000 with no retraining. Hypotheses are in `docs/prereg_m22.md`,
+committed before the run. Tables are in `results/drag_accel/` and the walkthrough is
+`docs/m22_drag_accel.pdf`.
+
+| Group | Calm, drag | Wind 10%, drag | Wind 20%, drag | Wind 20%, no drag | Wind 20%, frozen 1 s | Wind 20%, mid-blank 1.5 s | Wind 20%, blank | Wind 20%, flipped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Velocity history (10) | 80.2% | 73.7% | 53.8% | 47.9% | (53.8%) | (53.8%) | (53.8%) | (53.8%) |
+| Both, trained on the estimate (10) | 79.4% | 75.7% | 64.6% | 59.1% | 59.2% | 51.3% | 45.2% | 23.1% |
+| Both, truth with blank flights (10) | 80.9% | 78.8% | 68.7% | 63.5% | 59.5% | 53.1% | 46.0% | 18.8% |
+| Both, trained on the truth (10) | 83.5% | 82.2% | 70.8% | 67.6% | 59.2% | 51.9% | 45.9% | 17.4% |
+
+Mean of ten policies per group on 200 sealed forests per cell, 70 ms of motor lag. Across
+the ten `both_estimate` runs, success ranged from 71.5% to 91.5% calm with drag, 59.0% to
+78.0% in 20% wind with drag, 36.5% to 59.0% blank, and 14.0% to 32.0% sign-flipped.
+
+![Four groups with the IMU accelerometer estimate with and without drag, and failure modes in 20% wind with drag.](docs/figures/m22_drag_accel.png)
+
+- Seven of eight predictions held.
+- Even though drag confounds the accelerometer estimate by about 6% of weight, the
+  estimate still earns its keep: in 20% wind with drag, `both_estimate` beats `history`
+  by 10.9 points (standard error 3.1; 38 of 20,000 random deals) and beats itself with a
+  blank input by 19.4 points (SE 1.7), while staying level with `history` in calm air
+  (-0.8, SE 2.8). Pre-registered readout: yes.
+- Predicted and wrong (opposite sign): turning on drag helped every group by 3 to 6
+  points in 20% wind (`both_estimate` +5.45, SE 0.8; `history` +5.9, SE 1.0) rather than
+  hurting them. Because `history` has no wind input, the gain is physical damping from
+  linear drag rather than an estimator effect (untested explanation).
+- Partial failures degrade smoothly (frozen at 1.0 s: 59.2%; mid-flight blank at 1.5 s:
+  51.3%), while an actively wrong sign-flipped input collapses `both_estimate` to 23.1%
+  (-22.2 below blank, SE 1.1). Pre-registered readout: yes.
+- Sparse forest with 10% wind and drag stayed at 99.5%.
+- Limits: linear drag only (no quadratic body drag, ground effect or prop wash), chosen
+  IMU noise and bias sizes, exact policy velocity, and no retraining.
+
+```bash
+python scripts/drag_accel.py                  # fly all 350 sealed cells, summarise
+python scripts/drag_accel_posthoc.py          # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -938,7 +990,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf` and `m21_blank_training.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf` and `m22_drag_accel.pdf`.
 
 ## Quickstart
 
@@ -951,7 +1003,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 89 tests (7 need the C++ library built)
+pytest                                                    # 95 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1032,6 +1084,8 @@ scripts/
   both_inputs_posthoc.py  follow-up checks on the both-inputs result
   blank_training.py  ten runs trained on the true wind with one blank flight in five, no estimate noise
   blank_training_posthoc.py  follow-up checks on the blank-training result
+  drag_accel.py  air drag, body-frame accelerometer wind estimate, and partial or wrong inputs (no retraining)
+  drag_accel_posthoc.py  follow-up checks on the drag and accelerometer result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1056,11 +1110,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m21_blank_training.pdf            prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m21                            hypotheses written before the runs
+  m1_simulator.pdf ... m22_drag_accel.pdf                prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m22                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           89 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           95 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1076,11 +1130,11 @@ tests/           89 tests: behaviour, statistics, selection rules, run-time assu
 
 ## Roadmap
 
-1. An accelerometer in place of differenced velocity for the wind estimate, with drag in
-   the simulator so that the estimate is no longer exact by construction. Test an input
-   that fails partway through a flight or gives a wrong value, not only a blank one.
-2. A decaying learning rate. Late in training the policy wanders by several points from
+1. A decaying learning rate. Late in training the policy wanders by several points from
    one snapshot to the next without improving on average.
+2. Guarding against an actively wrong wind estimate (consistency check against the
+   velocity history, or training with corrupted wind inputs), after milestone 22 showed
+   sign-flipped estimates collapse success to 17% to 23%.
 3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
