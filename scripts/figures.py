@@ -1516,12 +1516,83 @@ def m24_wind_monitor() -> None:
     plt.close(fig)
 
 
+def m25_unified_recipe() -> None:
+    """Left: 4-condition drag+IMU comparison across groups. Right: 20% wind fault resilience (IMU, blank, flip+monitor)."""
+    try:
+        import unified_recipe as m25
+        seeds = [15000 + 100 * i for i in range(10)]
+        bases = m25.base_policies()
+        data, _ = m25.load_all(ROOT / "results" / "unified_recipe", seeds, 20, bases)
+        if data is None:
+            raise FileNotFoundError
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no unified-recipe results yet, skipping m25_unified_recipe)")
+        return
+    uni, base = data["uni"], data["base"]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(11.2, 4.4), gridspec_kw={"width_ratios": [1.35, 1]}, sharey=True)
+
+    conds = [
+        (m25.T_CALM, "calm"),
+        (m25.T_W10, "wind 10%"),
+        (m25.T_W20, "wind 20%"),
+        (m25.T_LAG110, "wind 10%\n110 ms"),
+    ]
+    groups_l = [
+        (base[m25.HISTORY], "#9a9a9a", "history (M18)"),
+        (base[m25.BOTH_EST], "#4c72b0", "both_estimate (M20)"),
+        (base[m25.BOTH_TRUTH], "#dd8452", "both_truth (M20)"),
+        (uni["Chosen"], "#8fd18f", "unified, chosen"),
+        (uni["Last snapshot"], GREEN, "unified, last"),
+    ]
+    x = np.arange(len(conds))
+    w = 0.16
+    for j, (d, colour, label) in enumerate(groups_l):
+        means = [d[c].mean() for c, _ in conds]
+        errs = [d[c].std(ddof=1) / np.sqrt(len(d[c])) for c, _ in conds]
+        left.bar(x + (j - 2) * w, means, w, yerr=errs, color=colour, label=label, error_kw={"lw": 0.9, "capsize": 2})
+    left.set_xticks(x)
+    left.set_xticklabels([l for _, l in conds], fontsize=8.5)
+    left.set_ylim(0, 100)
+    left.set_ylabel("success at density 0.80, drag 0.25 s^-1 (%)", fontsize=8.5)
+    left.set_title("Sealed test: four drag+IMU conditions", fontsize=9.5)
+    left.legend(fontsize=7.0, loc="lower left", frameon=True, framealpha=0.9)
+    left.grid(axis="y", alpha=0.25)
+
+    r_conds = [
+        (m25.T_W20, "wind 20%\nIMU"),
+        (m25.T_BLANK, "wind 20%\nblank"),
+        (m25.T_FLIP_MON, "wind 20%\nflip + monitor"),
+    ]
+    groups_r = [
+        (base[m25.BOTH_EST], "#4c72b0", "both_estimate (M20)"),
+        (base[m25.BOTH_TRUTH], "#dd8452", "both_truth (M20)"),
+        (uni["Last snapshot"], GREEN, "unified, last"),
+    ]
+    xr = np.arange(len(r_conds))
+    wr = 0.24
+    for j, (d, colour, label) in enumerate(groups_r):
+        means = [d[c].mean() for c, _ in r_conds]
+        errs = [d[c].std(ddof=1) / np.sqrt(len(d[c])) for c, _ in r_conds]
+        right.bar(xr + (j - 1) * wr, means, wr, yerr=errs, color=colour, label=label, error_kw={"lw": 0.9, "capsize": 2})
+    hist_w20 = base[m25.HISTORY][m25.T_W20].mean()
+    right.axhline(hist_w20, color="#9a9a9a", ls="--", lw=1.1, label=f"history, wind 20% ({hist_w20:.1f}%)")
+    right.set_xticks(xr)
+    right.set_xticklabels([l for _, l in r_conds], fontsize=8.5)
+    right.set_title("20% wind fallback and monitor compatibility", fontsize=9.5)
+    right.legend(fontsize=7.2, loc="upper right", frameon=True, framealpha=0.9)
+    right.grid(axis="y", alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(FIG / "m25_unified_recipe.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe):
         make()
         print("made", make.__name__)

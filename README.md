@@ -85,11 +85,17 @@ from 13.2 to 0.2 points. A run-time consistency monitor comparing the accelerome
 estimate against a velocity-differenced reference caused zero false alarms in normal
 flight and rescued sign-flipped inputs from 21% to 40% (27% to 48% across ten runs) and
 mid-flight flips from 28% to 46%, while costing 5.6 points on frozen sensors and leaving
-large constant bias near the 41% blank floor. See "Training with wind", "Training twice
-as long", "Sensing the wind", "Estimating the wind", "Both inputs together", "Blank
-flights without noise", "Air drag and an accelerometer wind estimate", "A decaying
-learning rate" and "A dissimilar-sensor wind consistency monitor". The simulated range
-sensor is still richer than the one the real vehicle carries.
+large constant bias near the 41% blank floor. Combining linear learning-rate decay, both
+inputs (clean wind with one flight in five blank) and linear drag in one 5.2-million-step
+recipe gives the new best usable policy without needing checkpoint selection: the final
+snapshot completes 85% of dense-forest flights in calm air (81% to 91% across ten runs),
+81% in a 10% wind, 72% in a 20% wind (62% to 80%) and 77% at 110 ms lag under drag with
+the IMU estimator, while keeping blank-input fallback (48%) and monitor compatibility
+(47% on sign-flipped wind, 99.8% trips). See "Training with wind", "Training twice as
+long", "Sensing the wind", "Estimating the wind", "Both inputs together", "Blank flights
+without noise", "Air drag and an accelerometer wind estimate", "A decaying learning
+rate", "A dissimilar-sensor wind consistency monitor" and "The unified recipe". The
+simulated range sensor is still richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -1086,6 +1092,55 @@ python scripts/wind_monitor.py                # fly all 280 sealed cells, summar
 python scripts/wind_monitor_posthoc.py        # the follow-up checks, from the saved results
 ```
 
+## The unified recipe
+
+Milestones 13 to 24 established four separate improvements that had not been trained
+together: blocked-edge beams and wide motor lag (30 to 130 ms), a 160 ms velocity history
+plus clean wind with one flight in five blank (`truth_blank`), linear aerodynamic drag
+(`0.25 s^-1`), and linear learning-rate decay (`3e-4` to `0` over 5.2 million steps).
+This milestone trains ten new runs (`unified`, seeds 15000 to 15900, 20 snapshots each)
+combining all four ingredients, validates on sealed forests from seed 29,000,000, and
+tests `unified` (last and chosen snapshots) alongside `both_estimate`, `both_truth` and
+`history` on 200 sealed forests per cell from seed 30,000,000 under linear drag with
+`AccelWindEstimator(0.3, 0.2, 0.2)`. Hypotheses are in `docs/prereg_m25.md`, committed
+before the run. Tables are in `results/unified_recipe/` and the walkthrough is
+`docs/m25_unified_recipe.pdf`.
+
+| Group (drag 0.25 s^-1, IMU) | Calm | Wind 10% | Wind 20% | 10%, 110 ms | 4-cond avg | 20% blank | 20% flip+mon | Sparse 10% | Left blocked |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Unified, last snapshot (10) | 85.3% | 80.8% | 72.0% | 77.3% | 78.8% | 48.0% | 47.0% | 99.5% | 99.1% |
+| Unified, chosen snapshot (10) | 84.2% | 81.8% | 71.9% | 75.7% | 78.4% | 49.2% | 48.5% | 99.5% | 99.1% |
+| Both, trained on the estimate (M20, 10) | 77.5% | 72.8% | 60.5% | 69.8% | 70.2% | 45.2% | 44.9% | 99.2% | 99.2% |
+| Both, trained on the truth (M20, 10) | 80.9% | 77.5% | 65.3% | 73.2% | 74.2% | 46.4% | 44.6% | 99.5% | 98.8% |
+| Velocity history (M18, 10) | 78.8% | 70.8% | 50.4% | 65.5% | 66.4% | | | 99.3% | |
+
+Mean of ten runs per group on 200 sealed forests per cell, density 0.80 (sparse and
+blocked at 0.15), 70 ms lag unless stated. Across the ten `unified` last snapshots,
+success ranged from 81.0% to 91.0% in calm air (sd 3.6), 72.5% to 89.5% in 10% wind,
+62.0% to 80.0% in 20% wind (sd 5.1), 72.2% to 87.2% on the 4-condition average (sd 4.1),
+37.0% to 59.0% blank, and 41.0% to 54.5% sign-flipped with monitor.
+
+![Four drag+IMU conditions on sealed forests across history, both_estimate, both_truth, unified chosen and unified last, and 20% wind fallback and monitor compatibility.](docs/figures/m25_unified_recipe.png)
+
+- All eight predictions held, and both pre-registered readouts came out yes.
+- Shipping the final snapshot directly beats `both_estimate` by +7.8 points in calm air
+  (SE 2.0; 15 of 20,000 random deals), +11.5 in 20% wind (SE 2.5; 9 of 20,000), and
+  +8.7 on the 4-condition average, and beats `history` by +21.6 in 20% wind (SE 2.6;
+  0 of 20,000).
+- Checkpoint selection is no longer needed: `unified` chosen minus last is -0.1 points
+  in 20% wind (SE 1.2) and -0.5 on the 4-condition average (SE 1.2).
+- Blank-input fallback (48.0% vs 45.2% for `both_estimate`), monitor compatibility
+  (47.0% on sign-flipped wind, -1.05 vs blank, 99.8% trips), sparse forest (99.5%) and
+  blocked-sensor tolerance (99.1%, 10 of 10 runs) are all intact.
+- Limits: combined intervention (four ingredients changed together relative to
+  `both_estimate`), linear drag only (`0.25 s^-1`), chosen IMU noise/bias sizes, exact
+  policy velocity, 21 forward beams, simulation only.
+
+```bash
+python scripts/unified_recipe.py              # train unified, validate, test, summarise
+python scripts/unified_recipe_posthoc.py      # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1102,7 +1157,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf` and `m24_wind_monitor.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf` and `m25_unified_recipe.pdf`.
 
 ## Quickstart
 
@@ -1115,7 +1170,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 100 tests (7 need the C++ library built)
+pytest                                                    # 102 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1202,6 +1257,8 @@ scripts/
   lr_decay_posthoc.py  follow-up checks on the learning-rate decay result
   wind_monitor.py  dissimilar-sensor wind consistency monitor across normal air and four fault modes
   wind_monitor_posthoc.py  follow-up checks on the wind consistency monitor result
+  unified_recipe.py  ten runs of 5.2M steps combining linear LR decay, both inputs (truth_blank) and linear drag
+  unified_recipe_posthoc.py  follow-up checks on the unified recipe result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1222,16 +1279,17 @@ policies/
   both_inputs/    twenty runs of ten snapshots with both inputs
   blank_training/ ten runs of ten snapshots trained on the true wind with blank flights
   lr_decay/       ten runs of twenty snapshots trained with linear learning-rate decay
-                  (snapshot files are left out of git, about 1.12 GB. The scripts rebuild
+  unified_recipe/ ten runs of twenty snapshots combining linear LR decay, both inputs and drag
+                  (snapshot files are left out of git, about 1.32 GB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m24_wind_monitor.pdf              prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m24                            hypotheses written before the runs
+  m1_simulator.pdf ... m25_unified_recipe.pdf            prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m25                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           100 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           102 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1247,11 +1305,9 @@ tests/           100 tests: behaviour, statistics, selection rules, run-time ass
 
 ## Roadmap
 
-1. Combine linear learning-rate decay with the both-inputs recipe and linear aerodynamic
-   drag (unified recipe trained end to end with the accelerometer estimator).
-2. Switching to the velocity-differenced reference (or a higher threshold / non-latching
+1. Switching to the velocity-differenced reference (or a higher threshold / non-latching
    reset) when the consistency monitor trips, instead of blanking to zero, to see whether
-   monitored performance can beat the 41% blank floor without losing the frozen-sensor
+   monitored performance can beat the 48% blank floor without losing the frozen-sensor
    trade-off.
 3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap

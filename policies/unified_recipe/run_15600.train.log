@@ -1,0 +1,59 @@
+sensor fault in training: blocked_edge
+motor lag in training: (0.03, 0.13)  past commands shown: 8  wind: (0.0, 0.15)
+velocities shown: 8  wind shown to the policy: True
+wind input: {'wind_source': 'truth', 'estimate_noise': 0.0, 'estimate_smoothing': 0.2, 'wind_blank': 0.2}
+linear drag in training: 0.25 s^-1
+learning rate: 0.0003 (linear)
+  100,000 steps  reward  -10.47  success   0.0%  episode   137 steps    6622 steps/s
+  200,000 steps  reward   -5.78  success  22.0%  episode   364 steps    7213 steps/s
+  300,000 steps  reward    5.05  success  78.0%  episode   347 steps    7449 steps/s
+  400,000 steps  reward    7.72  success  85.0%  episode   300 steps    7704 steps/s
+  500,000 steps  reward    8.81  success  87.0%  episode   242 steps    7821 steps/s
+  600,000 steps  reward    9.15  success  91.0%  episode   227 steps    7836 steps/s
+  700,000 steps  reward   10.22  success  93.0%  episode   223 steps    7926 steps/s
+  800,000 steps  reward   11.12  success  96.0%  episode   219 steps    7939 steps/s
+  900,000 steps  reward    9.94  success  91.0%  episode   199 steps    7925 steps/s
+1,000,000 steps  reward   10.98  success  94.0%  episode   207 steps    7930 steps/s
+1,100,000 steps  reward   12.00  success  99.0%  episode   205 steps    7636 steps/s
+1,200,000 steps  reward   12.35  success  99.0%  episode   201 steps    7611 steps/s
+1,300,000 steps  reward   12.08  success  98.0%  episode   198 steps    7635 steps/s
+1,400,000 steps  reward   12.45  success  99.0%  episode   202 steps    7187 steps/s
+1,500,000 steps  reward   12.71  success  99.0%  episode   200 steps    7095 steps/s
+1,600,000 steps  reward   12.83  success  99.0%  episode   202 steps    7058 steps/s
+1,700,000 steps  reward   12.02  success  97.0%  episode   205 steps    7107 steps/s
+1,800,000 steps  reward   12.64  success  99.0%  episode   197 steps    7167 steps/s
+1,900,000 steps  reward   12.34  success  98.0%  episode   197 steps    7221 steps/s
+2,000,000 steps  reward   12.82  success  99.0%  episode   199 steps    7267 steps/s
+2,100,000 steps  reward   12.36  success  97.0%  episode   198 steps    7313 steps/s
+2,200,000 steps  reward   12.67  success 100.0%  episode   201 steps    7354 steps/s
+2,300,000 steps  reward   12.45  success  99.0%  episode   192 steps    7393 steps/s
+2,400,000 steps  reward   12.67  success  99.0%  episode   192 steps    7407 steps/s
+2,500,000 steps  reward   12.61  success  98.0%  episode   195 steps    7371 steps/s
+2,600,000 steps  reward   12.98  success  99.0%  episode   200 steps    7351 steps/s
+2,700,000 steps  reward   13.25  success 100.0%  episode   200 steps    7341 steps/s
+2,800,000 steps  reward   13.32  success  99.0%  episode   200 steps    7370 steps/s
+2,900,000 steps  reward   13.32  success 100.0%  episode   198 steps    7396 steps/s
+3,000,000 steps  reward   13.12  success  99.0%  episode   195 steps    7405 steps/s
+3,100,000 steps  reward   13.28  success 100.0%  episode   198 steps    7412 steps/s
+3,200,000 steps  reward   13.15  success 100.0%  episode   198 steps    7426 steps/s
+3,300,000 steps  reward   12.90  success  99.0%  episode   194 steps    7445 steps/s
+3,400,000 steps  reward   13.50  success 100.0%  episode   195 steps    7446 steps/s
+3,500,000 steps  reward   13.29  success  99.0%  episode   194 steps    7449 steps/s
+3,600,000 steps  reward   13.54  success 100.0%  episode   197 steps    7468 steps/s
+3,700,000 steps  reward   12.45  success  96.0%  episode   188 steps    7478 steps/s
+3,800,000 steps  reward   13.45  success 100.0%  episode   194 steps    7489 steps/s
+3,900,000 steps  reward   13.05  success  98.0%  episode   193 steps    7492 steps/s
+4,000,000 steps  reward   13.15  success  99.0%  episode   191 steps    7483 steps/s
+4,100,000 steps  reward   12.95  success  99.0%  episode   187 steps    7490 steps/s
+4,200,000 steps  reward   13.48  success 100.0%  episode   194 steps    7496 steps/s
+4,300,000 steps  reward   13.12  success  99.0%  episode   192 steps    7510 steps/s
+4,400,000 steps  reward   13.00  success  98.0%  episode   192 steps    7513 steps/s
+4,500,000 steps  reward   13.51  success 100.0%  episode   193 steps    7520 steps/s
+4,600,000 steps  reward   13.12  success  99.0%  episode   192 steps    7522 steps/s
+4,700,000 steps  reward   13.38  success 100.0%  episode   191 steps    7531 steps/s
+4,800,000 steps  reward   13.21  success 100.0%  episode   189 steps    7519 steps/s
+4,900,000 steps  reward   13.07  success 100.0%  episode   189 steps    7514 steps/s
+5,000,000 steps  reward   13.37  success 100.0%  episode   191 steps    7502 steps/s
+5,100,000 steps  reward   13.52  success 100.0%  episode   192 steps    7502 steps/s
+5,200,000 steps  reward   13.27  success  99.0%  episode   193 steps    7515 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/unified_recipe/run_15600/policy.zip
