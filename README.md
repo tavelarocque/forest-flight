@@ -91,11 +91,15 @@ recipe gives the new best usable policy without needing checkpoint selection: th
 snapshot completes 85% of dense-forest flights in calm air (81% to 91% across ten runs),
 81% in a 10% wind, 72% in a 20% wind (62% to 80%) and 77% at 110 ms lag under drag with
 the IMU estimator, while keeping blank-input fallback (48%) and monitor compatibility
-(47% on sign-flipped wind, 99.8% trips). See "Training with wind", "Training twice as
-long", "Sensing the wind", "Estimating the wind", "Both inputs together", "Blank flights
-without noise", "Air drag and an accelerometer wind estimate", "A decaying learning
-rate", "A dissimilar-sensor wind consistency monitor" and "The unified recipe". The
-simulated range sensor is still richer than the one the real vehicle carries.
+(47% on sign-flipped wind, 99.8% trips). Tested zero-shot with noisy and biased on-board
+policy velocity, `unified` loses under 1 point up to 0.15 m/s zero-mean noise, 3 points
+at 0.30 m/s, and 5.2 to 5.4 points under 0.05 m/s noise plus 0.10 m/s constant bias
+(79% calm, 76% to 87% across ten runs; 66% in 20% wind, 57% to 74%). See "Training with
+wind", "Training twice as long", "Sensing the wind", "Estimating the wind", "Both inputs
+together", "Blank flights without noise", "Air drag and an accelerometer wind estimate",
+"A decaying learning rate", "A dissimilar-sensor wind consistency monitor", "The unified
+recipe" and "Noisy and biased policy velocity". The simulated range sensor is still
+richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
 
@@ -1141,6 +1145,52 @@ python scripts/unified_recipe.py              # train unified, validate, test, s
 python scripts/unified_recipe_posthoc.py      # the follow-up checks, from the saved results
 ```
 
+## Noisy and biased policy velocity
+
+Across milestones 18 to 25, the policy's own body-frame velocity observation (and its
+160 ms velocity history) stayed exact even when wind estimators saw noisy readings. This
+milestone adds independent per-step Gaussian velocity noise (`velocity_noise`) and
+constant per-flight Gaussian velocity bias (`velocity_bias`) to `forest_flight/env.py`
+and flies `unified` (M25 last, 8-step velocity history + IMU), `history` (M18 chosen,
+8-step velocity history) and `linear_lr` (M23 last, 1-step velocity control) zero-shot on
+200 sealed forests per cell from seed 31,000,000 under linear drag (`0.25 s^-1`).
+Hypotheses are in `docs/prereg_m26.md`, committed before the run. Tables are in
+`results/velocity_noise/` and the walkthrough is `docs/m26_velocity_noise.pdf`.
+
+| Group (density 0.80, drag 0.25 s^-1) | Calm exact | Calm 0.15 | Calm 0.30 | Calm 0.05 + bias 0.10 | Wind 20% exact | Wind 20% 0.15 | Wind 20% 0.30 | Wind 20% 0.05 + bias 0.10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Unified (M25 last, 8-vel + IMU) | 84.3% | 83.7% | 81.5% | 79.0% | 71.0% | 70.2% | 67.8% | 65.6% |
+| Velocity history (M18, 8-vel) | 77.2% | 75.5% | 74.0% | 73.3% | 51.1% | 50.2% | 47.3% | 47.0% |
+| Linear LR (M23 last, 1-vel) | 83.7% | 81.0% | 81.0% | 81.3% | 54.9% | 53.5% | 51.1% | 51.0% |
+
+Mean of ten policies per group on 200 sealed forests per cell, 70 ms motor lag. Across
+the ten `unified` policies: calm `0.05 + bias 0.10` ran from 75.5% to 87.0% (sd 3.2),
+and 20% wind `0.05 + bias 0.10` ran from 56.5% to 73.5% (sd 6.1).
+
+![Calm air and 20% wind across exact, zero-mean velocity noise (0.05, 0.15, 0.30 m/s) and biased velocity (0.05 + bias 0.10 m/s) for unified, linear_lr and history.](docs/figures/m26_velocity_noise.png)
+
+- Six of eight predictions held.
+- `unified` holds up under realistic on-board velocity noise and bias without retraining
+  (Readout 1: yes): it loses under 1 point up to `0.15 m/s` zero-mean noise (N1, N2 and
+  N3 held), and 5.25 points calm / 5.35 points in 20% wind under `0.05 m/s` noise plus
+  `0.10 m/s` bias (N5 and N8 held), staying +18.6 points above `history` (SE 3.1; N6
+  held).
+- Predicted and wrong (N4): harsh `0.30 m/s` zero-mean noise was predicted to cost at
+  least 8 points in 20% wind, and cost only 3.15 points (SE 1.0). Exploratory check: for
+  `unified`, `0.10 m/s` constant bias hurt 2.2 to 2.4 points more than `0.30 m/s`
+  zero-mean noise (worse in 10 of 10 policies).
+- Predicted and wrong (N7, Readout 2: no): an 8-step velocity history did not amplify
+  per-step velocity noise relative to a 1-step velocity input (`history` lost 1.7 points
+  vs 2.8 for `linear_lr` at `0.15 m/s` calm, -1.05 SE 1.2).
+- Limits: simplified Gaussian noise + constant bias model (no correlated VIO drift or
+  dropouts), chosen magnitudes, zero-shot only, linear drag only (`0.25 s^-1`), 21
+  forward beams, simulation only.
+
+```bash
+python scripts/velocity_noise.py              # fly all 300 sealed cells, summarise
+python scripts/velocity_noise_posthoc.py      # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1157,7 +1207,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf` and `m25_unified_recipe.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf` and `m26_velocity_noise.pdf`.
 
 ## Quickstart
 
@@ -1170,7 +1220,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 102 tests (7 need the C++ library built)
+pytest                                                    # 105 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1259,6 +1309,8 @@ scripts/
   wind_monitor_posthoc.py  follow-up checks on the wind consistency monitor result
   unified_recipe.py  ten runs of 5.2M steps combining linear LR decay, both inputs (truth_blank) and linear drag
   unified_recipe_posthoc.py  follow-up checks on the unified recipe result
+  velocity_noise.py  zero-shot noisy and biased policy velocity stress test across unified, history and linear_lr
+  velocity_noise_posthoc.py  follow-up checks on the velocity-noise result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1285,11 +1337,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m25_unified_recipe.pdf            prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m25                            hypotheses written before the runs
+  m1_simulator.pdf ... m26_velocity_noise.pdf            prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m26                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           102 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           105 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions

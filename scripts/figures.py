@@ -1587,12 +1587,55 @@ def m25_unified_recipe() -> None:
     plt.close(fig)
 
 
+def m26_velocity_noise() -> None:
+    """Left: calm air across exact, noisy and biased velocity for unified, history and linear_lr. Right: wind 20%."""
+    try:
+        import velocity_noise as m26
+        policies = m26.chosen_policies()
+        s, _ = m26.load(ROOT / "results" / "velocity_noise", policies)
+        if s is None:
+            raise FileNotFoundError
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no velocity-noise results yet, skipping m26_velocity_noise)")
+        return
+    fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.3), sharey=True)
+    x = np.arange(5)
+    labels = ["exact", "noise\n0.05", "noise\n0.15", "noise\n0.30", "0.05 +\nbias 0.10"]
+    styles = [
+        (m26.UNIFIED, GREEN, "o", "unified (8-vel + IMU)"),
+        (m26.LINEAR_LR, "#4c72b0", "s", "linear_lr (1-vel)"),
+        (m26.HISTORY, "#dd8452", "^", "history (8-vel)"),
+    ]
+    panels = [
+        (axes[0], "Calm air (density 0.80, drag 0.25 s^-1)", (m26.CALM_EXACT, m26.CALM_N05, m26.CALM_N15, m26.CALM_N30, m26.CALM_BIAS)),
+        (axes[1], "Wind 20% (density 0.80, drag 0.25 s^-1)", (m26.W20_EXACT, m26.W20_N05, m26.W20_N15, m26.W20_N30, m26.W20_BIAS)),
+    ]
+    for ax, title, cells in panels:
+        for g, colour, marker, label in styles:
+            means = np.array([s[g][c].mean() for c in cells])
+            errs = np.array([s[g][c].std(ddof=1) / np.sqrt(len(s[g][c])) for c in cells])
+            # Plot zero-mean sweep (indices 0..3) as connected line, and bias (index 4) as distinct marker
+            ax.errorbar(x[:4], means[:4], yerr=errs[:4], color=colour, marker=marker, ms=5.5, lw=1.7, capsize=2.5, label=label)
+            ax.errorbar([x[4]], [means[4]], yerr=[errs[4]], color=colour, marker=marker, ms=6.5, lw=0, capsize=2.5)
+        ax.axvline(3.5, color="#888888", ls=":", lw=0.9)
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels, fontsize=8.2)
+        ax.set_ylim(30, 100)
+        ax.set_title(title, fontsize=9.5)
+        ax.grid(axis="y", alpha=0.25)
+    axes[0].set_ylabel("success at density 0.80 (%)", fontsize=8.5)
+    axes[1].legend(fontsize=7.6, loc="lower left", frameon=True, framealpha=0.9)
+    fig.tight_layout()
+    fig.savefig(FIG / "m26_velocity_noise.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise):
         make()
         print("made", make.__name__)
