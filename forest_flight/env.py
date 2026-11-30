@@ -76,6 +76,8 @@ class ForestFlightEnv(gym.Env):
         range_limit: float | None = None,
         wind: float | tuple[float, float] = 0.0,
         drag: float = 0.0,
+        velocity_noise: float = 0.0,
+        velocity_bias: float = 0.0,
         mass_error: float = 0.0,
         params: QuadParams = QuadParams(),
     ):
@@ -154,9 +156,12 @@ class ForestFlightEnv(gym.Env):
         if self._wind_range is not None:
             assert len(self._wind_range) == 2 and 0.0 <= self._wind_range[0] <= self._wind_range[1]
             wind = self._wind_range[1]
-        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and action_history >= 1 and velocity_history >= 1
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and velocity_noise >= 0.0 and velocity_bias >= 0.0 and action_history >= 1 and velocity_history >= 1
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
         self.wind, self.drag, self.mass_error = float(wind), float(drag), float(mass_error)
+        self.velocity_noise, self.velocity_bias = float(velocity_noise), float(velocity_bias)
+        self._vel_bias = np.zeros(3)
+        self._vel_rng = np.random.default_rng(0)
         self.action_history = int(action_history)
         self._past = np.zeros((self.action_history, 4))
         self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
@@ -247,6 +252,12 @@ class ForestFlightEnv(gym.Env):
         self._held = None
         self._past[:] = 0.0
         self._vel_past[:] = 0.0  # every flight starts at rest
+        if self.velocity_noise > 0.0 or self.velocity_bias > 0.0:
+            # Its own random stream, set by the forest, so velocity error changes nothing else about the flight.
+            self._vel_rng = np.random.default_rng(self.forest_seed + 654321)
+            self._vel_bias = self._vel_rng.normal(0.0, self.velocity_bias, 3) if self.velocity_bias > 0.0 else np.zeros(3)
+        else:
+            self._vel_bias = np.zeros(3)
         if self._lag_range is not None:
             # Its own random stream, so drawing a lag changes nothing else about the flight.
             self.motor_lag = float(np.random.default_rng(self.forest_seed + 104729).uniform(*self._lag_range))
@@ -512,7 +523,12 @@ class ForestFlightEnv(gym.Env):
         dist = float(np.linalg.norm(to_goal))
 
         ranges = self.sense()
-        velocity = rot.T @ sim.vel / 5.0
+        vel_body = rot.T @ sim.vel
+        if self.velocity_bias > 0.0:
+            vel_body = vel_body + self._vel_bias
+        if self.velocity_noise > 0.0:
+            vel_body = vel_body + self._vel_rng.normal(0.0, self.velocity_noise, 3)
+        velocity = vel_body / 5.0
 
         parts = [
             velocity,  # velocity as the vehicle feels it (body frame)
