@@ -182,8 +182,8 @@ class WindConsistencyMonitor:
     Compares a primary wind estimate (e.g., from an accelerometer) against an independent
     reference estimate (e.g., from velocity differencing). After a brief warm-up, if the
     two disagree by more than `threshold` (as a share of weight) for `trip_steps`
-    consecutive control steps, the monitor trips and blanks the wind input to zero so the
-    policy falls back on its velocity history.
+    consecutive control steps, the monitor trips and outputs either zeros (`fallback="blank"`,
+    falling back on velocity history) or the live reference estimate (`fallback="reference"`).
     """
 
     def __init__(
@@ -192,12 +192,15 @@ class WindConsistencyMonitor:
         trip_steps: int = 5,
         warmup_steps: int = 10,
         latch: bool = True,
+        fallback: str = "blank",
     ):
         assert threshold > 0.0 and trip_steps >= 1 and warmup_steps >= 0
+        assert fallback in ("blank", "reference"), f"unknown fallback: {fallback}"
         self.threshold = float(threshold)
         self.trip_steps = int(trip_steps)
         self.warmup_steps = int(warmup_steps)
         self.latch = bool(latch)
+        self.fallback = fallback
         self.reset()
 
     def reset(self) -> None:
@@ -206,11 +209,16 @@ class WindConsistencyMonitor:
         self.tripped = False
         self.trip_step: int | None = None
 
+    def _fallback_value(self, reference: np.ndarray) -> np.ndarray:
+        if self.fallback == "reference":
+            return np.asarray(reference, dtype=float).copy()
+        return np.zeros(3, dtype=float)
+
     def check(self, primary: np.ndarray, reference: np.ndarray) -> np.ndarray:
-        """Return `primary` if consistent, or zeros if tripped."""
+        """Return `primary` if consistent, or the configured fallback if tripped."""
         self._step += 1
         if self.tripped and self.latch:
-            return np.zeros(3, dtype=float)
+            return self._fallback_value(reference)
         residual = float(np.linalg.norm(np.asarray(primary, dtype=float) - np.asarray(reference, dtype=float)))
         if self._step > self.warmup_steps:
             if residual > self.threshold:
@@ -223,4 +231,4 @@ class WindConsistencyMonitor:
                 self._above = 0
                 if not self.latch:
                     self.tripped = False
-        return np.zeros(3, dtype=float) if self.tripped else np.asarray(primary, dtype=float).copy()
+        return self._fallback_value(reference) if self.tripped else np.asarray(primary, dtype=float).copy()
