@@ -75,6 +75,7 @@ def main() -> None:
     parser.add_argument("--estimate-noise", type=float, nargs="+", default=[0.0], help="m/s of velocity error the wind estimator works from: one value or a low and a high")
     parser.add_argument("--estimate-smoothing", type=float, default=0.2, help="seconds of smoothing in the wind estimator")
     parser.add_argument("--wind-blank", type=float, default=0.0, help="probability that the wind input reads zero for a whole flight")
+    parser.add_argument("--drag", type=float, default=0.0, help="linear aerodynamic drag rate in s^-1 (0.0 disables drag)")
     parser.add_argument("--single-process", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=0,
                         help="also save a snapshot of the policy every this many steps, under <out>/checkpoints")
@@ -98,6 +99,8 @@ def main() -> None:
         wind_input = {"wind_source": args.wind_source, "estimate_noise": estimate_noise,
                       "estimate_smoothing": args.estimate_smoothing, "wind_blank": args.wind_blank}
         print(f"wind input: {wind_input}", flush=True)
+    if args.drag > 0.0:
+        print(f"linear drag in training: {args.drag} s^-1", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
     venv = make_vec_env(
         ForestFlightEnv,
@@ -105,7 +108,8 @@ def main() -> None:
         seed=args.seed,
         env_kwargs={"density": density, "speed_limit": args.speed_limit, "fault": args.fault,
                     "motor_lag": motor_lag, "action_history": args.action_history, "wind": wind,
-                    "velocity_history": args.velocity_history, "wind_shown": args.show_wind, **wind_input},
+                    "velocity_history": args.velocity_history, "wind_shown": args.show_wind,
+                    "drag": args.drag, **wind_input},
         vec_env_cls=vec_cls,
     )
 
