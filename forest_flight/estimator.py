@@ -265,10 +265,14 @@ class WindConsistencyMonitor:
         isolate_max_err: float = 0.15,
         isolate_steps: int = 5,
         isolate_warmup: int = 50,
+        isolate_unlatch_err: float | None = None,
+        isolate_unlatch_steps: int = 15,
     ):
         assert threshold > 0.0 and trip_steps >= 1 and warmup_steps >= 0
         assert fallback in ("blank", "reference", "isolate"), f"unknown fallback: {fallback}"
         assert isolate_margin >= 0.0 and isolate_max_err > 0.0 and isolate_steps >= 1 and isolate_warmup >= 0
+        assert isolate_unlatch_err is None or isolate_unlatch_err > 0.0
+        assert isolate_unlatch_steps >= 1
         self.threshold = float(threshold)
         self.trip_steps = int(trip_steps)
         self.warmup_steps = int(warmup_steps)
@@ -278,6 +282,8 @@ class WindConsistencyMonitor:
         self.isolate_max_err = float(isolate_max_err)
         self.isolate_steps = int(isolate_steps)
         self.isolate_warmup = int(isolate_warmup)
+        self.isolate_unlatch_err = None if isolate_unlatch_err is None else float(isolate_unlatch_err)
+        self.isolate_unlatch_steps = int(isolate_unlatch_steps)
         self.reset()
 
     def reset(self) -> None:
@@ -287,14 +293,32 @@ class WindConsistencyMonitor:
         self.trip_step: int | None = None
         self.isolated: str | None = None
         self.isolate_step: int | None = None
+        self.ever_isolated: str | None = None
+        self.unlatch_count = 0
         self._iso_cand: str | None = None
         self._iso_count = 0
+        self._unlatch_above = 0
 
     def _update_isolation(self, primary: np.ndarray, reference: np.ndarray, arbiter: np.ndarray) -> None:
-        if self.isolated is not None or self._step <= self.isolate_warmup:
-            return
         dp = float(np.linalg.norm(primary - arbiter))
         dr = float(np.linalg.norm(reference - arbiter))
+        if self.isolated is not None:
+            if self.isolate_unlatch_err is None:
+                return
+            err = dp if self.isolated == "primary" else dr
+            if err > self.isolate_unlatch_err:
+                self._unlatch_above += 1
+                if self._unlatch_above >= self.isolate_unlatch_steps:
+                    self.isolated = None
+                    self._iso_cand = None
+                    self._iso_count = 0
+                    self._unlatch_above = 0
+                    self.unlatch_count += 1
+            else:
+                self._unlatch_above = 0
+            return
+        if self._step <= self.isolate_warmup:
+            return
         if min(dp, dr) <= self.isolate_max_err and abs(dp - dr) >= self.isolate_margin:
             winner = "primary" if dp < dr else "reference"
             if winner == self._iso_cand:
@@ -304,7 +328,11 @@ class WindConsistencyMonitor:
                 self._iso_count = 1
             if self._iso_count >= self.isolate_steps:
                 self.isolated = winner
-                self.isolate_step = self._step
+                if self.isolate_step is None:
+                    self.isolate_step = self._step
+                if self.ever_isolated is None:
+                    self.ever_isolated = winner
+                self._unlatch_above = 0
         else:
             self._iso_cand = None
             self._iso_count = 0
