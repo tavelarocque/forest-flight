@@ -67,6 +67,8 @@ class ForestFlightEnv(gym.Env):
         motor_lag: float | tuple[float, float] = 0.0,
         action_history: int = 1,
         velocity_history: int = 1,
+        range_history: int = 1,
+        range_history_stride: int = 1,
         wind_shown: bool = False,
         wind_source: str = "truth",
         estimate_noise: float | tuple[float, float] = 0.0,
@@ -157,7 +159,7 @@ class ForestFlightEnv(gym.Env):
         if self._wind_range is not None:
             assert len(self._wind_range) == 2 and 0.0 <= self._wind_range[0] <= self._wind_range[1]
             wind = self._wind_range[1]
-        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and velocity_noise >= 0.0 and velocity_bias >= 0.0 and action_history >= 1 and velocity_history >= 1
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and velocity_noise >= 0.0 and velocity_bias >= 0.0 and action_history >= 1 and velocity_history >= 1 and range_history >= 1 and range_history_stride >= 1
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
         self.wind, self.drag, self.mass_error = float(wind), float(drag), float(mass_error)
         self.velocity_noise, self.velocity_bias = float(velocity_noise), float(velocity_bias)
@@ -166,8 +168,12 @@ class ForestFlightEnv(gym.Env):
         self.action_history = int(action_history)
         self._past = np.zeros((self.action_history, 4))
         self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
+        self.range_history = int(range_history)
+        self.range_history_stride = int(range_history_stride)
         self.beam_health = bool(beam_health)
         self._vel_past = np.zeros((self.velocity_history - 1, 3))
+        self._range_buf = np.ones(((self.range_history - 1) * self.range_history_stride, params.n_ranges), dtype=np.float32)
+        self._range_buf_init = False
         assert wind_source in ("truth", "estimate"), f"unknown wind source {wind_source!r}"
         self._noise_range = (tuple(float(x) for x in estimate_noise) if isinstance(estimate_noise, (tuple, list))
                              else (float(estimate_noise), float(estimate_noise)))
@@ -201,7 +207,7 @@ class ForestFlightEnv(gym.Env):
         self._mixer_rows = [tuple(float(v) for v in row) for row in np.linalg.inv(params.mixer())]
         self._weight = params.mass * GRAVITY
 
-        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history + 3 * (self.velocity_history - 1) + params.n_ranges * self.beam_health + 3 * self.wind_shown
+        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history + 3 * (self.velocity_history - 1) + params.n_ranges * (self.range_history - 1) + params.n_ranges * self.beam_health + 3 * self.wind_shown
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (4,), np.float32)
 
@@ -254,6 +260,7 @@ class ForestFlightEnv(gym.Env):
         self._held = None
         self._past[:] = 0.0
         self._vel_past[:] = 0.0  # every flight starts at rest
+        self._range_buf_init = False
         if self.velocity_noise > 0.0 or self.velocity_bias > 0.0:
             # Its own random stream, set by the forest, so velocity error changes nothing else about the flight.
             self._vel_rng = np.random.default_rng(self.forest_seed + 654321)
@@ -560,6 +567,15 @@ class ForestFlightEnv(gym.Env):
             parts.append(self._vel_past.flatten())  # its velocity at the steps before this one, newest first (a copy)
             self._vel_past[1:] = self._vel_past[:-1]
             self._vel_past[0] = velocity
+        if self.range_history > 1:
+            cur_ranges = (ranges / self.params.beam_range).astype(np.float32)
+            if not self._range_buf_init:
+                self._range_buf[:] = cur_ranges
+                self._range_buf_init = True
+            idx = np.arange(1, self.range_history) * self.range_history_stride - 1
+            parts.append(self._range_buf[idx].ravel().copy())
+            self._range_buf[1:] = self._range_buf[:-1]
+            self._range_buf[0] = cur_ranges
         if self.beam_health:
             parts.append((~self._dead).astype(np.float32))  # 1.0 healthy, 0.0 dead range beam
         if self.wind_shown:

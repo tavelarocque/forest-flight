@@ -70,6 +70,8 @@ def main() -> None:
                         help="wind as a fraction of weight: one value, or a low and high to draw from for each flight")
     parser.add_argument("--action-history", type=int, default=1, help="how many of its past commands the policy is shown")
     parser.add_argument("--velocity-history", type=int, default=1, help="how many of its velocities the policy is shown, the current one included")
+    parser.add_argument("--range-history", type=int, default=1, help="how many range frames the policy is shown, the current one included")
+    parser.add_argument("--range-history-stride", type=int, default=1, help="control steps between stored range history frames")
     parser.add_argument("--show-wind", action="store_true", help="show the policy the wind force on it. A diagnostic: no real vehicle has this")
     parser.add_argument("--wind-source", default="truth", choices=["truth", "estimate"], help="what the wind input holds, with --show-wind")
     parser.add_argument("--estimate-noise", type=float, nargs="+", default=[0.0], help="m/s of velocity error the wind estimator works from: one value or a low and a high")
@@ -102,6 +104,8 @@ def main() -> None:
         print(f"wind input: {wind_input}", flush=True)
     if args.drag > 0.0:
         print(f"linear drag in training: {args.drag} s^-1", flush=True)
+    if args.range_history > 1:
+        print(f"range history: {args.range_history} frames (stride {args.range_history_stride})", flush=True)
     if args.beam_health:
         print("per-beam health flag enabled", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
@@ -111,7 +115,8 @@ def main() -> None:
         seed=args.seed,
         env_kwargs={"density": density, "speed_limit": args.speed_limit, "fault": args.fault,
                     "motor_lag": motor_lag, "action_history": args.action_history, "wind": wind,
-                    "velocity_history": args.velocity_history, "wind_shown": args.show_wind,
+                    "velocity_history": args.velocity_history, "range_history": args.range_history,
+                    "range_history_stride": args.range_history_stride, "wind_shown": args.show_wind,
                     "drag": args.drag, "beam_health": args.beam_health, **wind_input},
         vec_env_cls=vec_cls,
     )
