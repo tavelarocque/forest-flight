@@ -106,17 +106,23 @@ itself is corrupted. Adding a third dissimilar tilt-equilibrium wind arbiter
 reference bias) with 0.0% false trips and 64% to 69% across primary faults, though both
 pre-registered readouts missed strictly (start-of-flight isolation missed `+15` over
 blanking by 0.15 to 0.85 points due to its 1.0 s warm-up, and dual-fault wrong-latching
-was 23.9% against a `<10%` bar). Testing whether a 27-float per-beam health flag
-(`beam_health=True`, `mixed_dead_blocked`, 2.6M steps) solves dead range beams refuted
-the observability-only explanation for this feedforward MLP: dead-beam gains over the
-matched unflagged control were `-1.7` to `+4.0` points (all within chance), while clean
-dense-forest generalization dropped `-13.9` points calm (59% vs 73%, 51% to 73% across
-ten runs) and `-9.9` points in 20% wind (48% vs 58%). See "Training with
-wind", "Training twice as long", "Sensing the wind", "Estimating the wind", "Both inputs
-together", "Blank flights without noise", "Air drag and an accelerometer wind estimate",
-"A decaying learning rate", "A dissimilar-sensor wind consistency monitor", "The unified
-recipe", "Noisy and biased policy velocity", "Reference-switching wind fallback",
-"Three-way wind fault isolation" and "Dead range beams with a per-beam health flag". The simulated range sensor is still
+was 23.9% against a `<10%` bar). Tightening confirmation and adding continuous unlatching
+(`isolate_v2`) cuts dual-fault end-of-flight wrong-latching from 27.7% to 6.8% (matching
+blanking at 50%, 42% to 57% across ten runs, +1.2 over M28 v1 in 9 of 10 policies) with
+0.0% false trips, at a ~1.5-point trade-off on single-sensor faults (64% vs 65% in M28
+v1) from transient unlatching during dense-forest maneuvers. Testing whether a 27-float
+per-beam health flag (`beam_health=True`, `mixed_dead_blocked`, 2.6M steps) solves dead
+range beams refuted the observability-only explanation for this feedforward MLP:
+dead-beam gains over the matched unflagged control were `-1.7` to `+4.0` points (all
+within chance), while clean dense-forest generalization dropped `-13.9` points calm (59%
+vs 73%, 51% to 73% across ten runs) and `-9.9` points in 20% wind (48% vs 58%). See
+"Training with wind", "Training twice as long", "Sensing the wind", "Estimating the
+wind", "Both inputs together", "Blank flights without noise", "Air drag and an
+accelerometer wind estimate", "A decaying learning rate", "A dissimilar-sensor wind
+consistency monitor", "The unified recipe", "Noisy and biased policy velocity",
+"Reference-switching wind fallback", "Three-way wind fault isolation", "Dead range beams
+with a per-beam health flag" and "Tightened three-way wind fault isolation with
+unlatching". The simulated range sensor is still
 richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -1378,6 +1384,65 @@ python scripts/dead_beam_flag.py              # train both arms, fly all 280 sea
 python scripts/dead_beam_flag_posthoc.py      # the follow-up checks, from the saved results
 ```
 
+## Tightened three-way wind fault isolation with unlatching
+
+Milestone 28's three-way tilt-equilibrium arbiter (`fallback="isolate"`, permanent latch)
+eliminated milestone 27's reference-fault collapse, but permanently wrong-latched on
+23.9% of simultaneous dual-sensor faults and paid a 1.0 s warm-up delay on start-of-flight
+faults. This milestone adds optional continuous unlatching (`isolate_unlatch_err=0.20`,
+`isolate_unlatch_steps=15`) and tightened confirmation (`isolate_warmup=25`,
+`isolate_steps=15`, `isolate_max_err=0.13`, `isolate_margin=0.12`) to
+`WindConsistencyMonitor` in `forest_flight/estimator.py` (with `isolate_unlatch_err=None`
+as the default preserving M28), and tests `isolate_v2` head-to-head against M28
+`isolate_v1`, `blank`, `reference` and unmonitored flight on 200 sealed forests per cell
+from seed 35,000,000 (280 cells total, density 0.80, 70 ms lag, linear drag `0.25 s^-1`).
+Hypotheses are in `docs/prereg_m30.md`, committed before the run. Tables are in
+`results/wind_isolation_v2/` and the walkthrough is `docs/m30_wind_isolation_v2.pdf`.
+
+| Condition (`unified`, 10 runs, drag `0.25 s^-1`) | Unmonitored | Blank | Ref | M28 v1 | M30 v2 | v2 - Blank (SE) | v2 End (P/R/B) | v2 range |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Calm, IMU | 85.5% | | | | 85.5% | | trips 0.0% | 80.5% to 90.0% |
+| Wind 20%, IMU | 73.8% | | | | 73.8% | | trips 0.0% | 68.5% to 80.0% |
+| Wind 20%, flipped (`-imu`) | | 50.7% | 71.8% | 65.3% | 63.9% | +13.2 (1.7) | P:1% R:71% B:27% | 59.5% to 70.5% |
+| Wind 20%, large bias (`+0.30`) | | 50.0% | | | 65.0% | +14.9 (1.7) | P:1% R:74% B:25% | 57.5% to 72.0% |
+| Wind 20%, mid-flight flip (1.5 s) | | 57.8% | | | 67.0% | +9.2 (1.1) | P:0% R:67% B:23% | 60.5% to 73.5% |
+| Wind 20%, frozen (1.0 s) | 62.0% | | | | 62.8% | vs raw +0.7 (0.9) | P:1% R:23% B:50% | 56.5% to 71.5% |
+| Wind 20%, ref flipped (`-vel`) | | 51.0% | 23.9% | 65.5% | 63.9% | +12.8 (1.5) | P:70% R:2% B:28% | 59.0% to 70.0% |
+| Wind 20%, ref large bias (`+0.30`) | | | 40.8% | | 65.0% | vs ref +24.2 (2.2) | P:73% R:1% B:26% | 59.0% to 71.5% |
+| Wind 20%, dual fault (`-imu`, ref `+0.30`) | | 50.2% | | 48.7% | 49.9% | -0.3 (0.4) | P:6% R:1% B:92% | 42.0% to 56.5% |
+
+Mean of ten policies on 200 sealed forests per cell. `both_estimate` (10 policies)
+followed the same pattern: flipped 43.7% blank to 57.9% v2 (+14.2, SE 1.8; R:76%),
+ref flipped 25.4% ref to 58.5% v2 (+33.1, SE 1.7; P:75%), and dual fault 42.6% with
+6.8% end-of-flight wrong-latching (`ever 19.3%`, `unlatched 13.1%`, `B:92%`).
+
+![Left: unified across primary, reference and dual faults comparing blank, reference, M28 v1 and M30 v2. Right: head-to-head M28 v1 vs M30 v2 isolation outcomes and unlatch rates.](docs/figures/m30_wind_isolation_v2.png)
+
+- Four of eight predictions held (`J1`, `J3`, `J7`, `J8`). Readout 2 (dual-fault
+  fail-safe `<10%` wrong-latch) came out **yes**; Readout 1 (symmetric single-sensor
+  isolation, J1 to J5) came out **no**.
+- Dual-fault wrong-latching solved (`J7` and `J8` held): end-of-flight wrong-latching
+  fell from 27.7% (M28 v1) to 6.8% (M30 v2; `ever 17.1%`, `unlatched 11.0%`), keeping
+  dual-fault success on the blank floor (49.9% vs 50.2%, -0.3 SE 0.4; +1.20 SE 0.4 over
+  M28 v1 in 9 of 10 policies) with 0.0% false trips in normal flight (`J1` held).
+- Trade-off on single-sensor faults (`J2`, `J4`, `J5`, `J6` wrong): continuous unlatching
+  also fired on 10% to 16% of healthy single-fault flights during agile dense-forest
+  maneuvers, raising end-of-flight blank share from 13% to 14% (v1) to 25% to 28% (v2)
+  and costing ~1.5 points against M28 v1 on `-imu` (63.9% vs 65.3%) and `-vel` (63.9% vs
+  65.5%), while still eliminating M27's reference-fault collapse (+40.0 over 23.9% on
+  `-vel`, +24.2 over 40.8% on reference bias).
+- Operating choice: use M28 `isolate_v1` (`isolate_unlatch_err=None`) for slightly higher
+  single-fault recovery, or M30 `isolate_v2` (`isolate_unlatch_err=0.20`) for dual-fault
+  fail-safe operation (`<7%` wrong-latching).
+- Limits: unlatching vs single-fault recovery trade-off, common-mode attitude/thrust
+  faults untested, linear drag only (`0.25 s^-1`), exact policy velocity, 21 forward
+  beams, simulation only.
+
+```bash
+python scripts/wind_isolation_v2.py           # fly all 280 sealed cells, summarise
+python scripts/wind_isolation_v2_posthoc.py   # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1394,7 +1459,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf` and `m29_dead_beam_flag.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf` and `m30_wind_isolation_v2.pdf`.
 
 ## Quickstart
 
@@ -1407,7 +1472,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 116 tests (7 need the C++ library built)
+pytest                                                    # 119 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1504,6 +1569,8 @@ scripts/
   wind_isolation_posthoc.py  follow-up checks on the three-way fault isolation result
   dead_beam_flag.py  two-arm dead-beam experiment with and without a per-beam health flag
   dead_beam_flag_posthoc.py  follow-up checks on the dead-beam health-flag result
+  wind_isolation_v2.py  tightened three-way fault isolation with continuous unlatching (M30)
+  wind_isolation_v2_posthoc.py  follow-up checks on the tightened wind isolation result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1531,11 +1598,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m29_dead_beam_flag.pdf            prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m29                            hypotheses written before the runs
+  m1_simulator.pdf ... m30_wind_isolation_v2.pdf         prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m30                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           116 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           119 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1551,16 +1618,13 @@ tests/           116 tests: behaviour, statistics, selection rules, run-time ass
 
 ## Roadmap
 
-1. Tighter isolation gating for `WindConsistencyMonitor` (shorter warm-up or longer
-   confirmation / un-latching on dual faults) to close the start-of-flight warm-up cost
-   and bring dual-fault wrong-latching below 10%.
-2. Temporal memory (recurrent policy or range-reading history) for dead range beams,
+1. Temporal memory (range-reading history or recurrent policy) for dead range beams,
    after milestone 29 showed that a single-frame per-beam health flag on a feedforward
    MLP does not solve a true blind spot.
-3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
+2. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
    On hold, with the hardware path, until there is hardware to check it against.
-4. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
+3. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
    timing, wind, velocity estimation error) so the realism strengths stop being guesses.
-5. Run the C++ policy against a real autopilot stack in software-in-the-loop.
+4. Run the C++ policy against a real autopilot stack in software-in-the-loop.
