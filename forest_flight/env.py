@@ -33,7 +33,7 @@ Y_LIMIT = 4.5  # m, flight volume half-width
 Z_LIMITS = (0.1, 2.6)  # m, floor and ceiling (trees are 3 m, so no flying over them)
 
 FAULTS = (None, "centre5", "left_half", "right_half", "random5", "random", "frozen_centre5", "blocked_left5",
-          "blocked_right5", "blocked_both5", "blocked_edge")
+          "blocked_right5", "blocked_both5", "blocked_edge", "mixed_dead_blocked")
 FROZEN_ONSET = 1.0  # s into the flight at which a "frozen" fault begins
 BLOCKED_READING = 0.2  # m reported by a "blocked" beam, whatever is really there
 GUST_SECONDS = 1.0  # how quickly a gust fades
@@ -79,6 +79,7 @@ class ForestFlightEnv(gym.Env):
         velocity_noise: float = 0.0,
         velocity_bias: float = 0.0,
         mass_error: float = 0.0,
+        beam_health: bool = False,
         params: QuadParams = QuadParams(),
     ):
         """density: trees per square metre (0 is an empty field). A (low, high) pair
@@ -165,6 +166,7 @@ class ForestFlightEnv(gym.Env):
         self.action_history = int(action_history)
         self._past = np.zeros((self.action_history, 4))
         self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
+        self.beam_health = bool(beam_health)
         self._vel_past = np.zeros((self.velocity_history - 1, 3))
         assert wind_source in ("truth", "estimate"), f"unknown wind source {wind_source!r}"
         self._noise_range = (tuple(float(x) for x in estimate_noise) if isinstance(estimate_noise, (tuple, list))
@@ -199,7 +201,7 @@ class ForestFlightEnv(gym.Env):
         self._mixer_rows = [tuple(float(v) for v in row) for row in np.linalg.inv(params.mixer())]
         self._weight = params.mass * GRAVITY
 
-        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history + 3 * (self.velocity_history - 1) + 3 * self.wind_shown
+        n_obs = 3 + 3 + 3 + 4 + params.n_ranges + 4 * action_history + 3 * (self.velocity_history - 1) + params.n_ranges * self.beam_health + 3 * self.wind_shown
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (4,), np.float32)
 
@@ -505,6 +507,21 @@ class ForestFlightEnv(gym.Env):
                     dead[ordered[first : first + count]] = True
                 else:  # scattered
                     dead[rng.choice(fan, size=count, replace=False)] = True
+        elif self.fault == "mixed_dead_blocked":
+            u = float(rng.random())
+            if u < 0.40:
+                count = int(rng.integers(2, 11))
+                if rng.random() < 0.5:
+                    ordered = fan[np.argsort(angles[fan])]
+                    first = int(rng.integers(0, len(ordered) - count + 1))
+                    dead[ordered[first : first + count]] = True
+                else:
+                    dead[rng.choice(fan, size=count, replace=False)] = True
+            elif u < 0.70:
+                ordered = fan[np.argsort(angles[fan])]
+                width = int(rng.integers(3, 8))
+                self._blocked[ordered[-width:] if rng.random() < 0.5 else ordered[:width]] = True
+                self._blocked_reading = float(rng.uniform(0.1, 0.3))
         if self.fault == "centre5":
             dead[np.flatnonzero(np.abs(angles) <= 12.0)] = True
         elif self.fault == "left_half":
@@ -543,6 +560,8 @@ class ForestFlightEnv(gym.Env):
             parts.append(self._vel_past.flatten())  # its velocity at the steps before this one, newest first (a copy)
             self._vel_past[1:] = self._vel_past[:-1]
             self._vel_past[0] = velocity
+        if self.beam_health:
+            parts.append((~self._dead).astype(np.float32))  # 1.0 healthy, 0.0 dead range beam
         if self.wind_shown:
             force = np.append(self._wind_mean + self._gust, 0.0) if self.wind > 0.0 else np.zeros(3)
             parts.append(rot.T @ force / self._weight)  # the wind on it right now, body frame

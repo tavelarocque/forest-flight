@@ -19,3 +19,4 @@ policies/both_inputs/*.zip
 policies/blank_training/*.zip
 policies/lr_decay/*.zip
 policies/unified_recipe/*.zip
+policies/dead_beam_flag/*.zip
