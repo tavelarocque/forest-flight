@@ -1630,12 +1630,89 @@ def m26_velocity_noise() -> None:
     plt.close(fig)
 
 
+def m27_wind_fallback() -> None:
+    """Left: unified across primary accelerometer faults (unmonitored vs blank vs reference fallback). Right: reference-fault collapse and both_estimate continuity."""
+    try:
+        import wind_fallback as m27
+        policies = m27.chosen_policies()
+        loaded, _ = m27.load(ROOT / "results" / "wind_fallback", policies)
+        if loaded is None:
+            raise FileNotFoundError
+        s, _ = loaded
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no wind-fallback results yet, skipping m27_wind_fallback)")
+        return
+    u, be = s[m27.UNIFIED], s[m27.BOTH_EST]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(11.4, 4.5), gridspec_kw={"width_ratios": [1.45, 1]}, sharey=True)
+
+    # Left panel: unified primary faults
+    p_conds = [
+        ("flipped\n(-imu)", m27.FLIP_RAW, m27.FLIP_BLANK, m27.FLIP_REF),
+        ("large bias\n(+0.30)", m27.BIAS_RAW, m27.BIAS_BLANK, m27.BIAS_REF),
+        ("mid-flip\n(1.5 s)", None, m27.MFLIP_BLANK, m27.MFLIP_REF),
+        ("frozen\n(1.0 s)", m27.FRZ_RAW, m27.FRZ_BLANK, m27.FRZ_REF),
+        ("flipped +\nref 0.05", m27.FLIP_RAW, m27.FLIP_BLANK, m27.FLIP_NOISY_REF),
+    ]
+    x = np.arange(len(p_conds))
+    w = 0.25
+    for i, (_, raw_c, blk_c, ref_c) in enumerate(p_conds):
+        if raw_c is not None:
+            m = u[raw_c].mean()
+            e = u[raw_c].std(ddof=1) / np.sqrt(len(u[raw_c]))
+            left.bar(x[i] - w, m, w, yerr=e, color="#9a9a9a", label="unmonitored" if i == 0 else None, error_kw={"lw": 0.9, "capsize": 2})
+        mb = u[blk_c].mean()
+        eb = u[blk_c].std(ddof=1) / np.sqrt(len(u[blk_c]))
+        left.bar(x[i], mb, w, yerr=eb, color=ORANGE, label="blank fallback (M24)" if i == 0 else None, error_kw={"lw": 0.9, "capsize": 2})
+        mr = u[ref_c].mean()
+        er = u[ref_c].std(ddof=1) / np.sqrt(len(u[ref_c]))
+        left.bar(x[i] + w, mr, w, yerr=er, color=GREEN, label="reference fallback (M27)" if i == 0 else None, error_kw={"lw": 0.9, "capsize": 2})
+    norm_u = u[m27.W20_RAW].mean()
+    left.axhline(norm_u, color="#333333", ls="--", lw=1.1, label=f"normal 20% wind IMU ({norm_u:.1f}%)")
+    left.set_xticks(x)
+    left.set_xticklabels([l for l, *_ in p_conds], fontsize=8.2)
+    left.set_ylim(0, 100)
+    left.set_ylabel("success at density 0.80, wind 20%, drag (%)", fontsize=8.5)
+    left.set_title("unified: primary accelerometer faults", fontsize=9.5)
+    left.legend(fontsize=7.3, loc="upper right", frameon=True, framealpha=0.9)
+    left.grid(axis="y", alpha=0.25)
+
+    # Right panel: honest failure mode (ref flipped) + both_estimate continuity
+    r_conds = [
+        ("unified:\nref flipped\n(-vel)", u, m27.W20_RAW, m27.REFFLIP_BLANK, m27.REFFLIP_REF),
+        ("both_est:\nflipped\n(-imu)", be, None, m27.FLIP_BLANK, m27.FLIP_REF),
+        ("both_est:\nlarge bias\n(+0.30)", be, m27.BIAS_RAW, m27.BIAS_BLANK, m27.BIAS_REF),
+    ]
+    xr = np.arange(len(r_conds))
+    for i, (_, grp, raw_c, blk_c, ref_c) in enumerate(r_conds):
+        if raw_c is not None:
+            m = grp[raw_c].mean()
+            e = grp[raw_c].std(ddof=1) / np.sqrt(len(grp[raw_c]))
+            right.bar(xr[i] - w, m, w, yerr=e, color="#9a9a9a", error_kw={"lw": 0.9, "capsize": 2})
+        mb = grp[blk_c].mean()
+        eb = grp[blk_c].std(ddof=1) / np.sqrt(len(grp[blk_c]))
+        right.bar(xr[i], mb, w, yerr=eb, color=ORANGE, error_kw={"lw": 0.9, "capsize": 2})
+        mr = grp[ref_c].mean()
+        er = grp[ref_c].std(ddof=1) / np.sqrt(len(grp[ref_c]))
+        bar_col = RED if i == 0 else GREEN
+        right.bar(xr[i] + w, mr, w, yerr=er, color=bar_col, label="ref fallback on ref fault" if i == 0 else None, error_kw={"lw": 0.9, "capsize": 2})
+    right.axvline(0.5, color="#888888", ls=":", lw=1.0)
+    right.set_xticks(xr)
+    right.set_xticklabels([l for l, *_ in r_conds], fontsize=8.0)
+    right.set_title("Reference fault risk vs M24 continuity", fontsize=9.5)
+    right.legend(fontsize=7.3, loc="upper right", frameon=True, framealpha=0.9)
+    right.grid(axis="y", alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(FIG / "m27_wind_fallback.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback):
         make()
         print("made", make.__name__)

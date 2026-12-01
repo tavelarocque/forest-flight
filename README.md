@@ -94,11 +94,17 @@ the IMU estimator, while keeping blank-input fallback (48%) and monitor compatib
 (47% on sign-flipped wind, 99.8% trips). Tested zero-shot with noisy and biased on-board
 policy velocity, `unified` loses under 1 point up to 0.15 m/s zero-mean noise, 3 points
 at 0.30 m/s, and 5.2 to 5.4 points under 0.05 m/s noise plus 0.10 m/s constant bias
-(79% calm, 76% to 87% across ten runs; 66% in 20% wind, 57% to 74%). See "Training with
+(79% calm, 76% to 87% across ten runs; 66% in 20% wind, 57% to 74%). Switching the
+consistency monitor's fallback from blanking to the velocity-differenced reference
+recovers near-normal performance across primary-estimator faults on `unified` (71% on
+sign-flipped wind, 64% to 76% across ten runs, +23.5 over blanking; 72% on large bias;
+70% on mid-flight flip; 68% on frozen sensors, +9.1 over unmonitored) with 0.0% false
+trips, while exposing a -28.4-point failure mode (19%, 14% to 25%) when the reference
+itself is corrupted. See "Training with
 wind", "Training twice as long", "Sensing the wind", "Estimating the wind", "Both inputs
 together", "Blank flights without noise", "Air drag and an accelerometer wind estimate",
 "A decaying learning rate", "A dissimilar-sensor wind consistency monitor", "The unified
-recipe" and "Noisy and biased policy velocity". The simulated range sensor is still
+recipe", "Noisy and biased policy velocity" and "Reference-switching wind fallback". The simulated range sensor is still
 richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -1191,6 +1197,60 @@ python scripts/velocity_noise.py              # fly all 300 sealed cells, summar
 python scripts/velocity_noise_posthoc.py      # the follow-up checks, from the saved results
 ```
 
+## Reference-switching wind fallback
+
+Milestone 24's consistency monitor blanked the wind input to zero on a trip, capping
+recovery at the 41% to 48% blank floor and costing 5.6 points on frozen sensors. This
+milestone adds `fallback="reference"` to `WindConsistencyMonitor` in
+`forest_flight/estimator.py` so a tripped monitor switches from the primary accelerometer
+estimator (`AccelWindEstimator(0.3, 0.2, 0.2)`) to the independent velocity-differenced
+reference (`WindEstimator(0.02, 0.2)`) instead of blanking. `unified` (M25 last, 10
+policies) and `both_estimate` (M20 chosen, 10 policies) flew 260 sealed cells (200
+forests per cell from seed 32,000,000, density 0.80, 70 ms lag, linear drag `0.25 s^-1`)
+across normal air, four primary-estimator faults, a noisier reference (`0.05 m/s`), and a
+reference-corrupted stress test (`-vel`). Hypotheses are in `docs/prereg_m27.md`,
+committed before the run. Tables are in `results/wind_fallback/` and the walkthrough is
+`docs/m27_wind_fallback.pdf`.
+
+| Condition (`unified`, 10 runs, drag `0.25 s^-1`) | Unmonitored | Blank fallback | Reference fallback | Ref - Blank (SE) | Trip rate | Ref range |
+| --- | --- | --- | --- | --- | --- | --- |
+| Calm, IMU | 85.0% | | 85.0% | | 0.0% | 79.0% to 90.0% |
+| Wind 20%, IMU | 72.8% | | 72.8% | | 0.0% | 66.0% to 77.5% |
+| Wind 20%, flipped (`-imu`) | 18.8% | 47.0% | 70.5% | +23.5 (2.2) | 99.7% | 63.5% to 76.0% |
+| Wind 20%, large bias (`+0.30`) | 44.6% | 46.0% | 71.8% | +25.8 (2.4) | 100.0% | 63.5% to 79.5% |
+| Wind 20%, mid-flight flip (1.5 s) | | 53.3% | 69.5% | +16.2 (2.0) | 87.6% | 61.5% to 76.5% |
+| Wind 20%, frozen (1.0 s) | 59.1% | 56.8% | 68.2% | +11.5 (1.0) | 72.8% | 60.0% to 73.5% |
+| Wind 20%, flipped, noisy ref (`0.05 m/s`) | 18.8% | 47.0% | 69.7% | +22.6 (1.9) | 99.7% | 61.0% to 74.5% |
+| Wind 20%, ref flipped (`-vel`) | 72.8% | 47.2% | 18.9% | -28.4 (2.3) | 99.8% | 13.5% to 24.5% |
+
+Mean of ten policies on 200 sealed forests per cell. `both_estimate` (10 policies)
+followed the same pattern: 61.5% normal 20% wind, flipped 41.8% blank to 60.5% ref
+(+18.6, SE 2.0), large bias 39.6% blank to 61.1% ref (+21.6, SE 1.5), and frozen 54.1%
+unmonitored to 58.8% ref.
+
+![Unmonitored, blank fallback and reference fallback across primary faults and the reference-corrupted stress test on unified, plus continuity on both_estimate.](docs/figures/m27_wind_fallback.png)
+
+- All eight predictions held, and both pre-registered readouts came out yes.
+- Zero false trips in normal flight: 0.0% trips and 0.0-point cost in calm air (85.0%)
+  and 20% wind (72.8%) across 4,000 normal flights (S1 held).
+- Near-normal recovery across every primary fault (Readout 1: yes): flipped IMU rose from
+  47.0% blank to 70.5% ref (+23.5, SE 2.2, within 2.3 points of normal; S2), large bias
+  from 46.0% to 71.8% (+25.8, SE 2.4; S3), mid-flight flip from 53.3% to 69.5% (+16.2,
+  SE 2.0; S4), and frozen from 56.8% blank / 59.1% unmonitored to 68.2% (+11.5 vs blank,
+  +9.1 vs unmonitored, removing the frozen-sensor penalty; S5). Recovery held with a
+  noisier `0.05 m/s` reference (69.7%, +22.6 vs blank; S6) and on `both_estimate` (S8).
+- Severe failure mode when the reference itself is corrupted (S7, Readout 2: yes): with a
+  sign-flipped reference (`-vel`), a two-sensor residual check cannot tell which sensor
+  failed; switching into the bad reference dropped `unified` to 18.9% (-28.4 vs blanking
+  at 47.2%, SE 2.3; worse in 10 of 10 policies).
+- Limits: two-sensor residual cannot isolate primary vs reference faults, linear drag
+  only (`0.25 s^-1`), exact policy velocity, 21 forward beams, simulation only.
+
+```bash
+python scripts/wind_fallback.py               # fly all 260 sealed cells, summarise
+python scripts/wind_fallback_posthoc.py       # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1207,7 +1267,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf` and `m26_velocity_noise.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf` and `m27_wind_fallback.pdf`.
 
 ## Quickstart
 
@@ -1220,7 +1280,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 105 tests (7 need the C++ library built)
+pytest                                                    # 108 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1311,6 +1371,8 @@ scripts/
   unified_recipe_posthoc.py  follow-up checks on the unified recipe result
   velocity_noise.py  zero-shot noisy and biased policy velocity stress test across unified, history and linear_lr
   velocity_noise_posthoc.py  follow-up checks on the velocity-noise result
+  wind_fallback.py  reference-switching vs blanking fallback for WindConsistencyMonitor
+  wind_fallback_posthoc.py  follow-up checks on the reference-switching fallback result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1337,11 +1399,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m26_velocity_noise.pdf            prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m26                            hypotheses written before the runs
+  m1_simulator.pdf ... m27_wind_fallback.pdf             prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m27                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           105 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           108 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1357,11 +1419,10 @@ tests/           105 tests: behaviour, statistics, selection rules, run-time ass
 
 ## Roadmap
 
-1. Switching to the velocity-differenced reference (or a higher threshold / non-latching
-   reset) when the consistency monitor trips, instead of blanking to zero, to see whether
-   monitored performance can beat the 48% blank floor without losing the frozen-sensor
-   trade-off.
-3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
+1. Fault isolation for `WindConsistencyMonitor` (for example single-sensor plausibility
+   or innovation checks, or a third dissimilar cue) so a corrupted reference falls back
+   to blanking or keeps the healthy primary instead of switching into the bad sensor.
+2. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
    On hold, with the hardware path, until there is hardware to check it against.
