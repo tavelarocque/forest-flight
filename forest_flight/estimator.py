@@ -176,14 +176,82 @@ class AccelWindEstimator:
         return self.estimate.copy()
 
 
+class TiltWindEstimator:
+    """Estimates the horizontal outside force from attitude and modelled thrust alone.
+
+    Uses neither the accelerometer nor the velocity sensor, acting as a third dissimilar
+    cue for fault isolation. In steady flight, horizontal thrust counters the horizontal
+    outside force (wind plus drag):
+
+        push_horiz / weight ~= -(thrust / weight) * [0, 0, 1]_horiz
+
+    Maneuvering accelerations confound the raw signal, so a longer smoothing time constant
+    (default 0.8 s) is used to filter out short-term maneuvers.
+    """
+
+    def __init__(
+        self,
+        params: QuadParams = QuadParams(),
+        motor_lag: float = 0.07,
+        smoothing: float = 0.8,
+        control_step: float = 0.02,
+        n_ranges: int | None = None,
+    ):
+        self.params = params
+        self.motor_lag = float(motor_lag)
+        self.smoothing = float(smoothing)
+        self.dt = float(control_step)
+        self.weight = params.mass * G
+        self.substeps = int(round(control_step / params.timestep))
+        self.command_at = LAST_COMMAND + (params.n_ranges if n_ranges is None else n_ranges)
+        self.reset()
+
+    def reset(self, seed: int = 0) -> None:
+        self._spin = None
+        self._thrust = self.weight
+        self.estimate = np.zeros(3)
+
+    def update(self, obs: np.ndarray) -> np.ndarray:
+        """Update with the newest observation (uses only down, spin, and last thrust command)."""
+        down = np.asarray(obs[DOWN], dtype=float)
+        spin = np.asarray(obs[SPIN], dtype=float) * SPIN_SCALE
+        if self._spin is None:
+            self._spin = spin
+            return self.estimate.copy()
+
+        asked = self.weight * (1.0 + float(np.clip(obs[self.command_at], -1.0, 1.0)))
+        if self.motor_lag > 0.0:
+            alpha = self.params.timestep / self.motor_lag
+            for _ in range(self.substeps):
+                self._thrust += alpha * (asked - self._thrust)
+            thrust = self._thrust
+        else:
+            thrust = self._thrust = asked
+
+        raw = -(thrust / self.weight) * np.array([0.0, 0.0, 1.0])
+        raw -= np.dot(raw, down) * down
+
+        turned = 0.5 * (spin + self._spin) * self.dt
+        carried = _turn(self.estimate, -turned)
+        gain = self.dt / (self.smoothing + self.dt) if self.smoothing > 0.0 else 1.0
+        self.estimate = carried + gain * (raw - carried)
+        self._spin = spin
+        return self.estimate.copy()
+
+
 class WindConsistencyMonitor:
-    """Fault-detection monitor comparing two dissimilar wind estimates.
+    """Fault-detection and isolation monitor comparing dissimilar wind estimates.
 
     Compares a primary wind estimate (e.g., from an accelerometer) against an independent
     reference estimate (e.g., from velocity differencing). After a brief warm-up, if the
     two disagree by more than `threshold` (as a share of weight) for `trip_steps`
-    consecutive control steps, the monitor trips and outputs either zeros (`fallback="blank"`,
-    falling back on velocity history) or the live reference estimate (`fallback="reference"`).
+    consecutive control steps, the monitor trips and applies `fallback`:
+      - `"blank"`: output zeros (falling back on velocity history).
+      - `"reference"`: output the live reference estimate.
+      - `"isolate"`: fail safe to zeros until a third dissimilar `arbiter` estimate
+        (e.g., `TiltWindEstimator`) agrees with one channel within `isolate_max_err`
+        and beats the other by at least `isolate_margin` for `isolate_steps` consecutive
+        steps after `isolate_warmup`, then latch onto the isolated healthy channel.
     """
 
     def __init__(
@@ -193,14 +261,23 @@ class WindConsistencyMonitor:
         warmup_steps: int = 10,
         latch: bool = True,
         fallback: str = "blank",
+        isolate_margin: float = 0.10,
+        isolate_max_err: float = 0.15,
+        isolate_steps: int = 5,
+        isolate_warmup: int = 50,
     ):
         assert threshold > 0.0 and trip_steps >= 1 and warmup_steps >= 0
-        assert fallback in ("blank", "reference"), f"unknown fallback: {fallback}"
+        assert fallback in ("blank", "reference", "isolate"), f"unknown fallback: {fallback}"
+        assert isolate_margin >= 0.0 and isolate_max_err > 0.0 and isolate_steps >= 1 and isolate_warmup >= 0
         self.threshold = float(threshold)
         self.trip_steps = int(trip_steps)
         self.warmup_steps = int(warmup_steps)
         self.latch = bool(latch)
         self.fallback = fallback
+        self.isolate_margin = float(isolate_margin)
+        self.isolate_max_err = float(isolate_max_err)
+        self.isolate_steps = int(isolate_steps)
+        self.isolate_warmup = int(isolate_warmup)
         self.reset()
 
     def reset(self) -> None:
@@ -208,18 +285,62 @@ class WindConsistencyMonitor:
         self._above = 0
         self.tripped = False
         self.trip_step: int | None = None
+        self.isolated: str | None = None
+        self.isolate_step: int | None = None
+        self._iso_cand: str | None = None
+        self._iso_count = 0
 
-    def _fallback_value(self, reference: np.ndarray) -> np.ndarray:
+    def _update_isolation(self, primary: np.ndarray, reference: np.ndarray, arbiter: np.ndarray) -> None:
+        if self.isolated is not None or self._step <= self.isolate_warmup:
+            return
+        dp = float(np.linalg.norm(primary - arbiter))
+        dr = float(np.linalg.norm(reference - arbiter))
+        if min(dp, dr) <= self.isolate_max_err and abs(dp - dr) >= self.isolate_margin:
+            winner = "primary" if dp < dr else "reference"
+            if winner == self._iso_cand:
+                self._iso_count += 1
+            else:
+                self._iso_cand = winner
+                self._iso_count = 1
+            if self._iso_count >= self.isolate_steps:
+                self.isolated = winner
+                self.isolate_step = self._step
+        else:
+            self._iso_cand = None
+            self._iso_count = 0
+
+    def _fallback_value(
+        self,
+        primary: np.ndarray,
+        reference: np.ndarray,
+        arbiter: np.ndarray | None,
+    ) -> np.ndarray:
         if self.fallback == "reference":
-            return np.asarray(reference, dtype=float).copy()
+            return reference.copy()
+        if self.fallback == "isolate":
+            assert arbiter is not None, "arbiter estimate required when fallback='isolate'"
+            self._update_isolation(primary, reference, arbiter)
+            if self.isolated == "primary":
+                return primary.copy()
+            if self.isolated == "reference":
+                return reference.copy()
+            return np.zeros(3, dtype=float)
         return np.zeros(3, dtype=float)
 
-    def check(self, primary: np.ndarray, reference: np.ndarray) -> np.ndarray:
+    def check(
+        self,
+        primary: np.ndarray,
+        reference: np.ndarray,
+        arbiter: np.ndarray | None = None,
+    ) -> np.ndarray:
         """Return `primary` if consistent, or the configured fallback if tripped."""
         self._step += 1
+        p = np.asarray(primary, dtype=float)
+        r = np.asarray(reference, dtype=float)
+        a = None if arbiter is None else np.asarray(arbiter, dtype=float)
         if self.tripped and self.latch:
-            return self._fallback_value(reference)
-        residual = float(np.linalg.norm(np.asarray(primary, dtype=float) - np.asarray(reference, dtype=float)))
+            return self._fallback_value(p, r, a)
+        residual = float(np.linalg.norm(p - r))
         if self._step > self.warmup_steps:
             if residual > self.threshold:
                 self._above += 1
@@ -231,4 +352,4 @@ class WindConsistencyMonitor:
                 self._above = 0
                 if not self.latch:
                     self.tripped = False
-        return self._fallback_value(reference) if self.tripped else np.asarray(primary, dtype=float).copy()
+        return self._fallback_value(p, r, a) if self.tripped else p.copy()
