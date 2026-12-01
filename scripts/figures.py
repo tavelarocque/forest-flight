@@ -1707,12 +1707,126 @@ def m27_wind_fallback() -> None:
     plt.close(fig)
 
 
+def m28_wind_isolation() -> None:
+    """Left: unified across primary, reference and dual faults (blank vs ref vs isolate). Right: isolation outcome breakdown (P/R/B/no-trip)."""
+    try:
+        import wind_isolation as m28
+        policies = m28.chosen_policies()
+        loaded, _ = m28.load(ROOT / "results" / "wind_isolation", policies)
+        if loaded is None:
+            raise FileNotFoundError
+        s, trips, iso = loaded
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no wind-isolation results yet, skipping m28_wind_isolation)")
+        return
+    u = s[m28.UNIFIED]
+    iu = iso[m28.UNIFIED]
+    tu = trips[m28.UNIFIED]
+
+    fig, (left, right) = plt.subplots(1, 2, figsize=(11.8, 4.6), gridspec_kw={"width_ratios": [1.45, 1]})
+
+    # Left panel: unified success across fault types
+    conds = [
+        ("flipped\n(-imu)", m28.FLIP_BLANK, m28.FLIP_REF, m28.FLIP_ISO, False),
+        ("large bias\n(+0.30)", m28.BIAS_BLANK, None, m28.BIAS_ISO, False),
+        ("mid-flip\n(1.5 s)", m28.MFLIP_BLANK, None, m28.MFLIP_ISO, False),
+        ("frozen\n(1.0 s)", m28.FRZ_RAW, None, m28.FRZ_ISO, False),
+        ("ref flipped\n(-vel)", m28.RFLIP_BLANK, m28.RFLIP_REF, m28.RFLIP_ISO, True),
+        ("ref bias\n(+0.30)", None, m28.RBIAS_REF, m28.RBIAS_ISO, True),
+        ("dual fault\n(-imu,+ref)", m28.DUAL_BLANK, None, m28.DUAL_ISO, False),
+    ]
+    x = np.arange(len(conds))
+    w = 0.25
+    seen_labels = set()
+
+    def lbl(name: str) -> str | None:
+        if name in seen_labels:
+            return None
+        seen_labels.add(name)
+        return name
+
+    for i, (_, blk_or_raw, ref_c, iso_c, ref_is_bad) in enumerate(conds):
+        has_b = blk_or_raw is not None
+        has_r = ref_c is not None
+        if has_b and has_r:
+            pb, pr, pi = x[i] - w, x[i], x[i] + w
+        elif has_b and not has_r:
+            pb, pr, pi = x[i] - w / 2, None, x[i] + w / 2
+        else:
+            pb, pr, pi = None, x[i] - w / 2, x[i] + w / 2
+
+        if has_b:
+            is_raw = blk_or_raw == m28.FRZ_RAW
+            col = "#9a9a9a" if is_raw else ORANGE
+            lab = lbl("unmonitored (frozen)") if is_raw else lbl("blank fallback")
+            m = u[blk_or_raw].mean()
+            e = u[blk_or_raw].std(ddof=1) / np.sqrt(len(u[blk_or_raw]))
+            left.bar(pb, m, w, yerr=e, color=col, label=lab, error_kw={"lw": 0.9, "capsize": 2})
+        if has_r:
+            col = RED if ref_is_bad else BLUE
+            lab = lbl("ref fallback (ref fault)") if ref_is_bad else lbl("ref fallback (primary fault)")
+            m = u[ref_c].mean()
+            e = u[ref_c].std(ddof=1) / np.sqrt(len(u[ref_c]))
+            left.bar(pr, m, w, yerr=e, color=col, label=lab, error_kw={"lw": 0.9, "capsize": 2})
+        mi = u[iso_c].mean()
+        ei = u[iso_c].std(ddof=1) / np.sqrt(len(u[iso_c]))
+        left.bar(pi, mi, w, yerr=ei, color=GREEN, label=lbl("isolate (M28)"), error_kw={"lw": 0.9, "capsize": 2})
+
+    norm_u = u[m28.W20_RAW].mean()
+    left.axhline(norm_u, color="#333333", ls="--", lw=1.1, label=f"normal 20% wind IMU ({norm_u:.1f}%)")
+    left.axvline(3.5, color="#888888", ls=":", lw=1.0)
+    left.axvline(5.5, color="#888888", ls=":", lw=1.0)
+    left.set_xticks(x)
+    left.set_xticklabels([c[0] for c in conds], fontsize=7.8)
+    left.set_ylim(0, 108)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success at density 0.80, wind 20%, drag (%)", fontsize=8.5)
+    left.set_title("unified: primary, reference and dual faults", fontsize=9.5)
+    left.legend(fontsize=6.8, loc="upper right", frameon=True, framealpha=0.92, ncol=2)
+    left.grid(axis="y", alpha=0.25)
+
+    # Right panel: isolation outcome breakdown (stacked bars)
+    iso_cells = [
+        ("flipped\n(-imu)", m28.FLIP_ISO),
+        ("large bias\n(+0.30)", m28.BIAS_ISO),
+        ("mid-flip\n(1.5 s)", m28.MFLIP_ISO),
+        ("frozen\n(1.0 s)", m28.FRZ_ISO),
+        ("ref flipped\n(-vel)", m28.RFLIP_ISO),
+        ("ref bias\n(+0.30)", m28.RBIAS_ISO),
+        ("dual\nfault", m28.DUAL_ISO),
+    ]
+    xr = np.arange(len(iso_cells))
+    p_vals = np.array([iu[c]["primary"].mean() for _, c in iso_cells])
+    r_vals = np.array([iu[c]["reference"].mean() for _, c in iso_cells])
+    b_vals = np.array([iu[c]["blank"].mean() for _, c in iso_cells])
+    nt_vals = np.maximum(0.0, 100.0 - np.array([tu[c].mean() for _, c in iso_cells]))
+
+    right.bar(xr, p_vals, 0.56, color=BLUE, label="kept primary (IMU)")
+    right.bar(xr, r_vals, 0.56, bottom=p_vals, color=GREEN, label="kept reference (vel)")
+    right.bar(xr, b_vals, 0.56, bottom=p_vals + r_vals, color=ORANGE, label="stayed blank")
+    right.bar(xr, nt_vals, 0.56, bottom=p_vals + r_vals + b_vals, color="#cccccc", label="no trip")
+    right.axvline(3.5, color="#666666", ls=":", lw=1.0)
+    right.axvline(5.5, color="#666666", ls=":", lw=1.0)
+    right.set_xticks(xr)
+    right.set_xticklabels([l for l, _ in iso_cells], fontsize=7.6)
+    right.set_ylim(0, 118)
+    right.set_yticks(range(0, 101, 20))
+    right.set_ylabel("share of flights (%)", fontsize=8.5)
+    right.set_title("Arbiter isolation outcome (unified)", fontsize=9.5)
+    right.legend(fontsize=7.0, loc="upper center", ncol=2, frameon=True, framealpha=0.92)
+    right.grid(axis="y", alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(FIG / "m28_wind_isolation.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback, m28_wind_isolation):
         make()
         print("made", make.__name__)

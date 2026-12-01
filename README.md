@@ -100,11 +100,18 @@ recovers near-normal performance across primary-estimator faults on `unified` (7
 sign-flipped wind, 64% to 76% across ten runs, +23.5 over blanking; 72% on large bias;
 70% on mid-flight flip; 68% on frozen sensors, +9.1 over unmonitored) with 0.0% false
 trips, while exposing a -28.4-point failure mode (19%, 14% to 25%) when the reference
-itself is corrupted. See "Training with
+itself is corrupted. Adding a third dissimilar tilt-equilibrium wind arbiter
+(`TiltWindEstimator`, `fallback="isolate"`) eliminates that reference-fault collapse
+(65% vs 20% on sign-flipped reference, 60% to 73% across ten runs; 66% vs 42% on
+reference bias) with 0.0% false trips and 64% to 69% across primary faults, though both
+pre-registered readouts missed strictly (start-of-flight isolation missed `+15` over
+blanking by 0.15 to 0.85 points due to its 1.0 s warm-up, and dual-fault wrong-latching
+was 23.9% against a `<10%` bar). See "Training with
 wind", "Training twice as long", "Sensing the wind", "Estimating the wind", "Both inputs
 together", "Blank flights without noise", "Air drag and an accelerometer wind estimate",
 "A decaying learning rate", "A dissimilar-sensor wind consistency monitor", "The unified
-recipe", "Noisy and biased policy velocity" and "Reference-switching wind fallback". The simulated range sensor is still
+recipe", "Noisy and biased policy velocity", "Reference-switching wind fallback" and
+"Three-way wind fault isolation". The simulated range sensor is still
 richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -1251,6 +1258,65 @@ python scripts/wind_fallback.py               # fly all 260 sealed cells, summar
 python scripts/wind_fallback_posthoc.py       # the follow-up checks, from the saved results
 ```
 
+## Three-way wind fault isolation
+
+Milestone 27's reference-switching fallback recovered near-normal performance on primary
+accelerometer faults but collapsed to 19% when the reference velocity estimator failed,
+because a two-sensor check cannot isolate which sensor is wrong. This milestone adds a
+third dissimilar wind cue (`TiltWindEstimator`, using only body tilt, spin rate, and
+modelled thrust, with neither accelerometer nor velocity sensor) and `fallback="isolate"`
+to `WindConsistencyMonitor` in `forest_flight/estimator.py`. On trip, the monitor
+immediately blanks the wind input until `isolate_warmup=50` (1.0 s), then latches onto
+whichever channel beats the other by at least `0.10` and stays within `0.15` of the
+arbiter for 5 consecutive steps (otherwise staying on blank). `unified` (M25 last, 10
+policies) and `both_estimate` (M20 chosen, 10 policies) flew 260 sealed cells (200
+forests per cell from seed 33,000,000, density 0.80, 70 ms lag, linear drag `0.25 s^-1`)
+across normal air, four primary faults, two reference faults, and a simultaneous dual
+fault. Hypotheses are in `docs/prereg_m28.md`, committed before the run. Tables are in
+`results/wind_isolation/` and the walkthrough is `docs/m28_wind_isolation.pdf`.
+
+| Condition (`unified`, 10 runs, drag `0.25 s^-1`) | Unmonitored | Blank | Ref fallback | Isolate | Iso - Blank (SE) | Isolation (P/R/B) | Isolate range |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Calm, IMU | 86.0% | | | 86.0% | | trips 0.0% | 80.5% to 90.0% |
+| Wind 20%, IMU | 73.2% | | | 73.2% | | trips 0.0% | 65.0% to 81.5% |
+| Wind 20%, flipped (`-imu`) | | 49.3% | 69.3% | 64.2% | +14.8 (1.7) | P:2% R:83% B:15% | 60.5% to 68.5% |
+| Wind 20%, large bias (`+0.30`) | | 47.7% | | 65.7% | +17.9 (1.7) | P:1% R:86% B:13% | 55.0% to 73.0% |
+| Wind 20%, mid-flight flip (1.5 s) | | 55.0% | | 68.8% | +13.8 (1.9) | P:1% R:86% B:2% | 63.0% to 75.5% |
+| Wind 20%, frozen (1.0 s) | 60.4% | | | 64.1% | vs raw +3.7 (0.9) | P:12% R:42% B:20% | 57.5% to 74.5% |
+| Wind 20%, ref flipped (`-vel`) | | 50.5% | 20.1% | 64.6% | +14.2 (2.0) | P:84% R:3% B:13% | 60.0% to 72.5% |
+| Wind 20%, ref large bias (`+0.30`) | | | 42.0% | 65.5% | vs ref +23.5 (2.8) | P:85% R:2% B:13% | 60.5% to 74.0% |
+| Wind 20%, dual fault (`-imu`, ref `+0.30`) | | 48.1% | | 46.0% | -2.2 (0.5) | P:14% R:10% B:74% | 38.0% to 51.5% |
+
+Mean of ten policies on 200 sealed forests per cell. `both_estimate` (10 policies)
+followed the same pattern: flipped 44.1% blank to 58.1% isolate (+14.0, SE 1.4; R:87%),
+ref flipped 24.5% ref / 44.0% blank to 58.3% isolate (+33.8 vs ref, +14.3 vs blank;
+P:88%), and dual fault 41.7% (P:14%, R:11%, B:74%).
+
+![Left: unified across primary, reference and dual faults comparing blank, reference fallback, and three-way isolate. Right: arbiter isolation outcomes.](docs/figures/m28_wind_isolation.png)
+
+- Five of eight predictions held; both pre-registered readouts came out strictly **no**.
+- Zero false alarms in normal flight (I1 held: 0.0% trips and +0.00-point cost in calm
+  and 20% wind) and reference-fault collapse eliminated: `-vel` jumped from 20.1% to
+  64.6% (+44.5, SE 2.1; P:84%) and reference `+0.30` bias from 42.0% to 65.5% (+23.5,
+  SE 2.8; P:85%; I3 held). Primary faults recovered to 64.1% to 68.8% (I5, I6 and I8
+  held; 10 of 10 policies better in every single-fault cell except frozen at 9 of 10).
+- Predicted and wrong (I2 and I4, Readout 1: no): start-of-flight isolation missed its
+  `+15`-point bar over blanking by 0.85 points on `-vel` (+14.15) and 0.15 points on
+  `-imu` (+14.85). Exploratory timing check: start-of-flight faults trip at 0.30 to
+  0.33 s and sit on blank until 1.23 to 1.29 s (the 1.0 s warm-up), whereas mid-flight
+  flips isolate in 0.18 s and reach 68.8%.
+- Predicted and wrong (I7, Readout 2: no): on the simultaneous dual fault, `isolate`
+  stayed within 2.2 points of blanking (46.0% vs 48.1%) and kept 74.5% of flights on
+  blank, but wrong-latched on 23.9% of flights against a `<10%` bar.
+- Limits: 1.0 s warm-up cost on start-of-flight faults, 23.9% dual-fault wrong-latching,
+  common-mode attitude/thrust faults untested, linear drag only (`0.25 s^-1`), exact
+  policy velocity, 21 forward beams, simulation only.
+
+```bash
+python scripts/wind_isolation.py              # fly all 260 sealed cells, summarise
+python scripts/wind_isolation_posthoc.py      # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1267,7 +1333,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf` and `m27_wind_fallback.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf` and `m28_wind_isolation.pdf`.
 
 ## Quickstart
 
@@ -1280,7 +1346,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 108 tests (7 need the C++ library built)
+pytest                                                    # 112 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1315,7 +1381,7 @@ forest_flight/
   sim.py         step the physics, read state, ranges, collisions
   forest.py      seeded random forest generator
   env.py         the Gymnasium environment: observation, action, reward, episode rules
-  estimator.py   wind estimators (velocity-differenced and IMU accelerometer) and consistency monitor
+  estimator.py   wind estimators (velocity-differenced, IMU accelerometer, tilt arbiter) and consistency monitor
   evaluate.py    scoring harness
   pilots.py      classical pilots: blind straight line, and gap-seeking sense-and-avoid
   policy.py      load a trained policy
@@ -1373,6 +1439,8 @@ scripts/
   velocity_noise_posthoc.py  follow-up checks on the velocity-noise result
   wind_fallback.py  reference-switching vs blanking fallback for WindConsistencyMonitor
   wind_fallback_posthoc.py  follow-up checks on the reference-switching fallback result
+  wind_isolation.py  three-way fault isolation with TiltWindEstimator arbiter
+  wind_isolation_posthoc.py  follow-up checks on the three-way fault isolation result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1399,11 +1467,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m27_wind_fallback.pdf             prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m27                            hypotheses written before the runs
+  m1_simulator.pdf ... m28_wind_isolation.pdf            prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m28                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           108 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           112 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1419,15 +1487,15 @@ tests/           108 tests: behaviour, statistics, selection rules, run-time ass
 
 ## Roadmap
 
-1. Fault isolation for `WindConsistencyMonitor` (for example single-sensor plausibility
-   or innovation checks, or a third dissimilar cue) so a corrupted reference falls back
-   to blanking or keeps the healthy primary instead of switching into the bad sensor.
-2. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
+1. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
+   unreliable (a health flag per beam, or memory) and train with dead beams again.
+2. Tighter isolation gating for `WindConsistencyMonitor` (shorter warm-up or longer
+   confirmation / un-latching on dual faults) to close the start-of-flight warm-up cost
+   and bring dual-fault wrong-latching below 10%.
+3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
    On hold, with the hardware path, until there is hardware to check it against.
 4. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
    timing, wind, velocity estimation error) so the realism strengths stop being guesses.
-5. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
-   unreliable (a health flag per beam, or memory) and train with dead beams again.
-6. Run the C++ policy against a real autopilot stack in software-in-the-loop.
+5. Run the C++ policy against a real autopilot stack in software-in-the-loop.
