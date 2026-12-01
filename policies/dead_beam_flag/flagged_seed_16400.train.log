@@ -1,0 +1,34 @@
+sensor fault in training: mixed_dead_blocked
+motor lag in training: (0.03, 0.13)  past commands shown: 8  wind: (0.0, 0.15)
+velocities shown: 8  wind shown to the policy: True
+wind input: {'wind_source': 'truth', 'estimate_noise': 0.0, 'estimate_smoothing': 0.2, 'wind_blank': 0.2}
+linear drag in training: 0.25 s^-1
+per-beam health flag enabled
+learning rate: 0.0003 (linear)
+  100,000 steps  reward  -11.32  success   1.0%  episode   173 steps    8768 steps/s
+  200,000 steps  reward   -5.43  success  24.0%  episode   375 steps    9330 steps/s
+  300,000 steps  reward    3.30  success  68.0%  episode   302 steps    9609 steps/s
+  400,000 steps  reward    6.17  success  80.0%  episode   298 steps    9669 steps/s
+  500,000 steps  reward    6.85  success  79.0%  episode   271 steps    9668 steps/s
+  600,000 steps  reward    9.63  success  91.0%  episode   272 steps    9753 steps/s
+  700,000 steps  reward    8.98  success  86.0%  episode   230 steps    9798 steps/s
+  800,000 steps  reward    8.64  success  87.0%  episode   245 steps    9827 steps/s
+  900,000 steps  reward   10.35  success  91.0%  episode   234 steps    9804 steps/s
+1,000,000 steps  reward    7.66  success  81.0%  episode   213 steps    9740 steps/s
+1,100,000 steps  reward    9.51  success  89.0%  episode   215 steps    9713 steps/s
+1,200,000 steps  reward   10.78  success  94.0%  episode   221 steps    9726 steps/s
+1,300,000 steps  reward   11.18  success  94.0%  episode   225 steps    9612 steps/s
+1,400,000 steps  reward   11.45  success  97.0%  episode   215 steps    9437 steps/s
+1,500,000 steps  reward   11.35  success  95.0%  episode   209 steps    8946 steps/s
+1,600,000 steps  reward   11.31  success  95.0%  episode   212 steps    8885 steps/s
+1,700,000 steps  reward   11.33  success  95.0%  episode   207 steps    8860 steps/s
+1,800,000 steps  reward   11.25  success  94.0%  episode   206 steps    8709 steps/s
+1,900,000 steps  reward   11.15  success  95.0%  episode   199 steps    8686 steps/s
+2,000,000 steps  reward   11.94  success  97.0%  episode   202 steps    8638 steps/s
+2,100,000 steps  reward   11.74  success  96.0%  episode   205 steps    8484 steps/s
+2,200,000 steps  reward   11.99  success  98.0%  episode   200 steps    8485 steps/s
+2,300,000 steps  reward   11.71  success  95.0%  episode   201 steps    8486 steps/s
+2,400,000 steps  reward   12.02  success  96.0%  episode   205 steps    8520 steps/s
+2,500,000 steps  reward   12.03  success  97.0%  episode   199 steps    8560 steps/s
+2,600,000 steps  reward   11.74  success  95.0%  episode   199 steps    8597 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/dead_beam_flag/flagged_seed_16400/policy.zip

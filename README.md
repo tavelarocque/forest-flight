@@ -106,12 +106,17 @@ itself is corrupted. Adding a third dissimilar tilt-equilibrium wind arbiter
 reference bias) with 0.0% false trips and 64% to 69% across primary faults, though both
 pre-registered readouts missed strictly (start-of-flight isolation missed `+15` over
 blanking by 0.15 to 0.85 points due to its 1.0 s warm-up, and dual-fault wrong-latching
-was 23.9% against a `<10%` bar). See "Training with
+was 23.9% against a `<10%` bar). Testing whether a 27-float per-beam health flag
+(`beam_health=True`, `mixed_dead_blocked`, 2.6M steps) solves dead range beams refuted
+the observability-only explanation for this feedforward MLP: dead-beam gains over the
+matched unflagged control were `-1.7` to `+4.0` points (all within chance), while clean
+dense-forest generalization dropped `-13.9` points calm (59% vs 73%, 51% to 73% across
+ten runs) and `-9.9` points in 20% wind (48% vs 58%). See "Training with
 wind", "Training twice as long", "Sensing the wind", "Estimating the wind", "Both inputs
 together", "Blank flights without noise", "Air drag and an accelerometer wind estimate",
 "A decaying learning rate", "A dissimilar-sensor wind consistency monitor", "The unified
-recipe", "Noisy and biased policy velocity", "Reference-switching wind fallback" and
-"Three-way wind fault isolation". The simulated range sensor is still
+recipe", "Noisy and biased policy velocity", "Reference-switching wind fallback",
+"Three-way wind fault isolation" and "Dead range beams with a per-beam health flag". The simulated range sensor is still
 richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -1317,6 +1322,62 @@ python scripts/wind_isolation.py              # fly all 260 sealed cells, summar
 python scripts/wind_isolation_posthoc.py      # the follow-up checks, from the saved results
 ```
 
+## Dead range beams with a per-beam health flag
+
+Dead range beams (reading `4.0 m` regardless of obstacles) remained unsolved after
+milestones 9, 11 and 13, with observability as the standing explanation. This milestone
+adds a 27-float per-beam health flag (`beam_health=True`, `1.0` healthy, `0.0` dead) and
+a mixed fault training schedule (`fault="mixed_dead_blocked"`: 40% dead fan beams, 30%
+blocked edge, 30% clean) to `forest_flight/env.py` and `scripts/train.py`. Two matched
+ten-run arms trained for 2.6 million steps on the `unified` recipe with linear LR decay:
+`dead_flagged` (seeds 16000 to 16900, with the health flag) and `dead_unflagged` (seeds
+17000 to 17900, without it). Both flew alongside M25 `unified` (5.2M steps) on 200 sealed
+forests per cell from seed 34,000,000 under 70 ms lag, linear drag `0.25 s^-1`, and
+`AccelWindEstimator(0.3, 0.2, 0.2)` (280 cells total). Hypotheses are in
+`docs/prereg_m29.md`, committed before the run. Tables are in `results/dead_beam_flag/`
+and the walkthrough is `docs/m29_dead_beam_flag.pdf`.
+
+| Condition (seed 34,000,000, drag `0.25 s^-1`) | dead_flagged (2.6M) | dead_unflagged (2.6M) | unified (M25, 5.2M) | Flagged - Unflagged (SE) | Flagged range |
+| --- | --- | --- | --- | --- | --- |
+| Left half dead, sparse 0.15, calm | 91.2% | 88.8% | 89.6% | +2.3 (2.8) | 76.0% to 97.0% |
+| Right half dead, sparse 0.15, calm | 87.1% | 88.8% | 93.3% | -1.7 (3.3) | 77.0% to 98.5% |
+| Centre 5 dead, sparse 0.15, calm | 74.3% | 71.7% | 73.2% | +2.6 (2.4) | 64.0% to 85.0% |
+| Centre 5 dead, dense 0.50, wind 10% | 32.0% | 28.3% | 28.9% | +3.7 (2.8) | 23.5% to 42.5% |
+| Left half dead, dense 0.50, wind 10% | 60.7% | 56.8% | 61.6% | +4.0 (5.4) | 31.5% to 73.5% |
+| Centre 5 frozen (1.0 s), sparse 0.15, calm | 83.5% | 82.9% | 83.2% | +0.5 (1.4) | 79.0% to 93.0% |
+| Left 5 blocked, sparse 0.15, wind 10% | 98.6% | 99.0% | 99.8% | -0.4 (0.5) | 96.0% to 99.5% |
+| Clean, dense 0.80, calm | 59.4% | 73.3% | 84.3% | -13.9 (3.4) | 50.5% to 72.5% |
+| Clean, dense 0.80, wind 20% | 47.6% | 57.5% | 69.2% | -9.9 (3.3) | 40.5% to 62.5% |
+| Centre 5 dead, unflagged (`flag=1`), 0.15, calm | 71.5% | | | vs flagged -2.8 (0.9) | 64.0% to 82.0% |
+
+![Left: dead, frozen and blocked range beams across dead_flagged, dead_unflagged and unified. Right: clean dense-forest OOD penalty and flag-honesty check.](docs/figures/m29_dead_beam_flag.png)
+
+- Three of eight predictions held (`D4`, `D6`, `D7`); both pre-registered readouts came
+  out strictly **no**.
+- Observability alone did not unlock dead-beam tolerance (D1, D2 and D3 wrong): every
+  dead-beam difference between `dead_flagged` and `dead_unflagged` was `-1.7` to `+4.0`
+  points, all well within chance (4,042 to 12,740 of 20,000 random deals). Unflagged
+  dead-beam training still stalled (`-2.27` vs `unified`; D4 held). Blocked-beam
+  tolerance (`98.6%`, 10 of 10 runs; D6 held) and frozen-beam performance (`83.5%`; D7
+  held) stayed intact.
+- Unexpected clean dense-forest OOD penalty (D5 wrong): adding the 27-float health flag
+  cost `-13.9` points in clean calm dense forest (`59.4%` vs `73.3%`, SE 3.4; 34 of
+  20,000 deals) and `-9.9` points in 20% wind (`47.6%` vs `57.5%`, SE 3.3; 212 of
+  20,000), even though `dead_flagged` converged slightly higher inside the training range
+  (`96.5%` vs `95.8%` at 2.6M steps).
+- Flag-honesty check (D8 wrong): forcing `flag=1` during `centre 5 dead` dropped
+  `dead_flagged` by `-2.8` points paired (SE 0.9, worse in 8 of 10 runs; 12 of 1,024 sign
+  patterns), showing the policy used the flag slightly but far below the 5-point bar.
+- Limits: feedforward `[128, 128]` MLP with no range-reading memory, 2.6M steps vs 5.2M
+  for `unified`, `R_LOOK` discourages yaw scanning, linear drag only (`0.25 s^-1`), exact
+  policy velocity, 21 forward beams, simulation only. `unified` (M25 last) remains the
+  best usable policy.
+
+```bash
+python scripts/dead_beam_flag.py              # train both arms, fly all 280 sealed cells, summarise
+python scripts/dead_beam_flag_posthoc.py      # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1333,7 +1394,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf` and `m28_wind_isolation.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf` and `m29_dead_beam_flag.pdf`.
 
 ## Quickstart
 
@@ -1346,7 +1407,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 112 tests (7 need the C++ library built)
+pytest                                                    # 116 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1441,6 +1502,8 @@ scripts/
   wind_fallback_posthoc.py  follow-up checks on the reference-switching fallback result
   wind_isolation.py  three-way fault isolation with TiltWindEstimator arbiter
   wind_isolation_posthoc.py  follow-up checks on the three-way fault isolation result
+  dead_beam_flag.py  two-arm dead-beam experiment with and without a per-beam health flag
+  dead_beam_flag_posthoc.py  follow-up checks on the dead-beam health-flag result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1462,16 +1525,17 @@ policies/
   blank_training/ ten runs of ten snapshots trained on the true wind with blank flights
   lr_decay/       ten runs of twenty snapshots trained with linear learning-rate decay
   unified_recipe/ ten runs of twenty snapshots combining linear LR decay, both inputs and drag
-                  (snapshot files are left out of git, about 1.32 GB. The scripts rebuild
+  dead_beam_flag/ twenty runs (10 flagged, 10 unflagged) trained with mixed dead/blocked beams
+                  (snapshot files are left out of git, about 1.33 GB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m28_wind_isolation.pdf            prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m28                            hypotheses written before the runs
+  m1_simulator.pdf ... m29_dead_beam_flag.pdf            prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m29                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           112 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           116 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1487,11 +1551,12 @@ tests/           112 tests: behaviour, statistics, selection rules, run-time ass
 
 ## Roadmap
 
-1. Dead beams. Nothing tried so far has moved them. Let the policy see that a beam is
-   unreliable (a health flag per beam, or memory) and train with dead beams again.
-2. Tighter isolation gating for `WindConsistencyMonitor` (shorter warm-up or longer
+1. Tighter isolation gating for `WindConsistencyMonitor` (shorter warm-up or longer
    confirmation / un-latching on dual faults) to close the start-of-flight warm-up cost
    and bring dual-fault wrong-latching below 10%.
+2. Temporal memory (recurrent policy or range-reading history) for dead range beams,
+   after milestone 29 showed that a single-frame per-beam health flag on a feedforward
+   MLP does not solve a true blind spot.
 3. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.
