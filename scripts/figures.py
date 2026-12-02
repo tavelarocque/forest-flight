@@ -2014,12 +2014,90 @@ def m30_wind_isolation_v2() -> None:
     plt.close(fig)
 
 
+def m31_dead_beam_memory() -> None:
+    """Left: dead, frozen and blocked range beams across range_mem, dead_unflagged and unified. Right: clean dense-forest OOD collapse and static-history ablation."""
+    try:
+        import dead_beam_memory as m31
+        import dead_beam_memory_posthoc as post
+        _, s, _ = post.load()
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no dead-beam-memory results yet, skipping m31_dead_beam_memory)")
+        return
+    rm, uf, un = s[m31.RANGE_MEM], s[m31.UNFLAGGED], s[m31.UNIFIED]
+
+    fig, (left, right) = plt.subplots(1, 2, figsize=(11.8, 4.5), gridspec_kw={"width_ratios": [1.55, 1]}, sharey=True)
+
+    # Left panel: fault conditions
+    l_conds = [
+        ("left half\n0.15 calm", m31.LHALF_SP),
+        ("right half\n0.15 calm", m31.RHALF_SP),
+        ("centre 5\n0.15 calm", m31.C5_SP),
+        ("centre 5\n0.50 w10", m31.C5_D50),
+        ("left half\n0.50 w10", m31.LHALF_D50),
+        ("frozen 5\n0.15 calm", m31.FRZ_SP),
+        ("blocked 5\n0.15 w10", m31.BLK_SP),
+    ]
+    xl = np.arange(len(l_conds))
+    w = 0.26
+    groups = [
+        (rm, GREEN, "range_mem (2.6M, 5-frame)"),
+        (uf, ORANGE, "dead_unflagged (M29, 2.6M)"),
+        (un, BLUE, "unified (M25, 5.2M)"),
+    ]
+    for j, (grp, col, label) in enumerate(groups):
+        means = [grp[c].mean() for _, c in l_conds]
+        errs = [grp[c].std(ddof=1) / np.sqrt(len(grp[c])) for _, c in l_conds]
+        left.bar(xl + (j - 1) * w, means, w, yerr=errs, color=col, label=label, error_kw={"lw": 0.9, "capsize": 2})
+    left.axvline(4.5, color="#888888", ls=":", lw=1.0)
+    left.set_xticks(xl)
+    left.set_xticklabels([l for l, _ in l_conds], fontsize=7.8)
+    left.set_ylim(0, 108)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success on 200 sealed forests (%)", fontsize=8.5)
+    left.set_title("Dead, frozen and blocked range beams", fontsize=9.5)
+    left.legend(fontsize=7.3, loc="lower left", frameon=True, framealpha=0.92)
+    left.grid(axis="y", alpha=0.25)
+
+    # Right panel: clean dense-forest OOD collapse + paired static-history ablation
+    r_conds = [
+        ("clean 0.80\ncalm", m31.CLEAN_CALM),
+        ("clean 0.80\nwind 20%", m31.CLEAN_W20),
+    ]
+    xr = np.arange(len(r_conds))
+    for j, (grp, col, label) in enumerate(groups):
+        means = [grp[c].mean() for _, c in r_conds]
+        errs = [grp[c].std(ddof=1) / np.sqrt(len(grp[c])) for _, c in r_conds]
+        right.bar(xr + (j - 1) * w, means, w, yerr=errs, color=col, error_kw={"lw": 0.9, "capsize": 2})
+        for xi, m, e in zip(xr, means, errs):
+            right.text(xi + (j - 1) * w, m + e + 1.5, f"{m:.0f}", ha="center", fontsize=7.2)
+
+    x_ab = 2.15
+    m_real = rm[m31.C5_SP].mean()
+    e_real = rm[m31.C5_SP].std(ddof=1) / np.sqrt(len(rm[m31.C5_SP]))
+    m_stat = rm[m31.C5_STATIC].mean()
+    e_stat = rm[m31.C5_STATIC].std(ddof=1) / np.sqrt(len(rm[m31.C5_STATIC]))
+    right.bar(x_ab - w / 2, m_real, w, yerr=e_real, color=GREEN, error_kw={"lw": 0.9, "capsize": 2})
+    right.bar(x_ab + w / 2, m_stat, w, yerr=e_stat, color=RED, label="range_mem, static history", error_kw={"lw": 0.9, "capsize": 2})
+    right.text(x_ab - w / 2, m_real + e_real + 1.5, f"{m_real:.1f}", ha="center", fontsize=7.2)
+    right.text(x_ab + w / 2, m_stat + e_stat + 1.5, f"{m_stat:.1f}", ha="center", fontsize=7.2)
+    right.axvline(1.5, color="#888888", ls=":", lw=1.0)
+    right.set_xticks([0, 1, x_ab])
+    right.set_xticklabels(["clean 0.80\ncalm", "clean 0.80\nwind 20%", "centre 5 dead\nreal vs static"], fontsize=8.0)
+    right.set_title("Clean OOD collapse and memory ablation", fontsize=9.5)
+    right.legend(fontsize=7.3, loc="upper right", frameon=True, framealpha=0.92)
+    right.grid(axis="y", alpha=0.25)
+
+    fig.tight_layout()
+    fig.savefig(FIG / "m31_dead_beam_memory.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback, m28_wind_isolation, m29_dead_beam_flag, m30_wind_isolation_v2):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback, m28_wind_isolation, m29_dead_beam_flag, m30_wind_isolation_v2, m31_dead_beam_memory):
         make()
         print("made", make.__name__)

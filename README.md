@@ -115,14 +115,20 @@ per-beam health flag (`beam_health=True`, `mixed_dead_blocked`, 2.6M steps) solv
 range beams refuted the observability-only explanation for this feedforward MLP:
 dead-beam gains over the matched unflagged control were `-1.7` to `+4.0` points (all
 within chance), while clean dense-forest generalization dropped `-13.9` points calm (59%
-vs 73%, 51% to 73% across ten runs) and `-9.9` points in 20% wind (48% vs 58%). See
+vs 73%, 51% to 73% across ten runs) and `-9.9` points in 20% wind (48% vs 58%). Adding
+four strided past range scans (`range_history=5, stride=6`, 204 obs floats, 2.6M steps)
+on the same `[128, 128]` MLP likewise failed to improve dead or frozen beams (and was
+not used on `centre 5 dead`, where static history scored +1.6 points higher), while
+collapsing clean dense-forest generalization by `-33.4` points calm (40% vs 74%, 29% to
+54% across ten runs) and `-27.4` points in 20% wind (32% vs 59%, 21% to 41%) despite
+identical 95.8% training-range convergence. See
 "Training with wind", "Training twice as long", "Sensing the wind", "Estimating the
 wind", "Both inputs together", "Blank flights without noise", "Air drag and an
 accelerometer wind estimate", "A decaying learning rate", "A dissimilar-sensor wind
 consistency monitor", "The unified recipe", "Noisy and biased policy velocity",
 "Reference-switching wind fallback", "Three-way wind fault isolation", "Dead range beams
-with a per-beam health flag" and "Tightened three-way wind fault isolation with
-unlatching". The simulated range sensor is still
+with a per-beam health flag", "Tightened three-way wind fault isolation with unlatching"
+and "Temporal range-reading memory for dead range beams". The simulated range sensor is still
 richer than the one the real vehicle carries.
 
 ## First results: in and near the training range
@@ -1443,6 +1449,62 @@ python scripts/wind_isolation_v2.py           # fly all 280 sealed cells, summar
 python scripts/wind_isolation_v2_posthoc.py   # the follow-up checks, from the saved results
 ```
 
+## Temporal range-reading memory for dead range beams
+
+Milestone 29 refuted the observability-only hypothesis for dead range beams on this
+feedforward `[128, 128]` MLP. This milestone tests whether short-term temporal range
+memory (`range_history=5, range_history_stride=6`: current range frame plus 4 past
+frames spanning `0.48 s`, `204` obs floats), without any external health flag, unlocks
+dead-beam and frozen-beam tolerance without milestone 29's clean dense-forest penalty.
+Ten new runs (`range_mem`, seeds `18000` to `18900`, `2.6M` steps, `mixed_dead_blocked`,
+linear LR decay) flew alongside milestone 29's matched `dead_unflagged` control (`2.6M`
+steps, `96` obs floats) and milestone 25's `unified` (`5.2M` steps, `96` obs floats) on
+200 sealed forests per cell from seed `36,000,000` under `70 ms` lag, linear drag
+`0.25 s^-1`, and `AccelWindEstimator(0.3, 0.2, 0.2)` (`280` cells total). Hypotheses are
+in `docs/prereg_m31.md`, committed before the run. Tables are in
+`results/dead_beam_memory/` and the walkthrough is `docs/m31_dead_beam_memory.pdf`.
+
+| Condition (seed `36,000,000`, drag `0.25 s^-1`) | range_mem (2.6M) | dead_unflagged (2.6M) | unified (M25, 5.2M) | Mem - Unflagged (SE) | range_mem range |
+| --- | --- | --- | --- | --- | --- |
+| Left half dead, sparse 0.15, calm | 85.7% | 89.5% | 89.7% | -3.8 (2.3) | 79.0% to 94.0% |
+| Right half dead, sparse 0.15, calm | 88.4% | 90.2% | 93.0% | -1.8 (2.3) | 84.0% to 93.5% |
+| Centre 5 dead, sparse 0.15, calm | 74.2% | 74.0% | 73.7% | +0.2 (1.5) | 68.5% to 80.5% |
+| Centre 5 dead, dense 0.50, wind 10% | 29.3% | 27.4% | 29.4% | +1.9 (2.5) | 17.5% to 40.0% |
+| Left half dead, dense 0.50, wind 10% | 42.6% | 56.0% | 58.2% | -13.4 (4.4) | 36.0% to 50.5% |
+| Centre 5 frozen (1.0 s), sparse 0.15, calm | 82.1% | 84.6% | 85.2% | -2.5 (1.2) | 79.5% to 87.0% |
+| Left 5 blocked, sparse 0.15, wind 10% | 97.5% | 98.7% | 99.4% | -1.2 (0.5) | 94.5% to 99.5% |
+| Clean, dense 0.80, calm | 40.1% | 73.5% | 84.7% | -33.4 (4.0) | 29.0% to 54.0% |
+| Clean, dense 0.80, wind 20% | 31.5% | 58.9% | 70.6% | -27.4 (3.2) | 21.0% to 40.5% |
+| Centre 5 dead, static history, 0.15, calm | 75.8% | | | vs real hist +1.6 (0.9) | 71.0% to 81.5% |
+
+![Left: dead, frozen and blocked range beams across range_mem, dead_unflagged and unified. Right: clean dense-forest OOD collapse and real-vs-static history ablation.](docs/figures/m31_dead_beam_memory.png)
+
+- Two of eight predictions held (`K6`, `K7`); both pre-registered decision readouts came
+  out strictly **no**.
+- Raw range frame-stacking did not help dead or frozen beams (`K1` to `K4` wrong): sparse
+  `centre 5 dead` was flat (`+0.25`, SE `1.5`), sparse half-fan dead was `-2.75` (SE
+  `1.3`), frozen centre beams were `-2.50` (SE `1.2`), and dense `left_half` dead dropped
+  `-13.4` points (`42.6%` vs `56.0%`, SE `4.4`; `88` of `20,000` deals). Blocked-beam
+  tolerance stayed intact (`97.5%`, `10` of `10` runs; `K6` held).
+- Past frames were not used (`K8` wrong, opposite sign): overwriting the 4 past range
+  frames with copies of the current frame (`static history`) scored `+1.6` points higher
+  on `centre 5 dead` (`75.8%` vs `74.2%`, SE `0.9`; `7` better, `1` same, `2` worse).
+- Severe clean dense-forest OOD collapse (`K5` wrong): `range_mem` dropped `-33.4` points
+  calm (`40.1%` vs `73.5%`, SE `4.0`; `0` of `20,000` deals) and `-27.4` points in 20%
+  wind (`31.5%` vs `58.9%`, SE `3.2`; `0` of `20,000` deals), despite converging to the
+  exact same `95.8%` training-range score as `dead_unflagged`. Together with milestone 29
+  (`+27` dims -> `-13.9` calm / `-9.9` wind 20%; `+108` dims -> `-33.4` / `-27.4`),
+  widening the raw input of this `[128, 128]` MLP destroys dense-forest OOD generalization.
+- Limits: raw frame-stacking on a `[128, 128]` MLP (not a recurrent policy or compact
+  occupancy map), `2.6M` vs `5.2M` steps against `unified`, linear drag only
+  (`0.25 s^-1`), exact policy velocity, 21 forward beams, simulation only. `unified`
+  (M25 last) remains the best usable policy.
+
+```bash
+python scripts/dead_beam_memory.py            # train range_mem, fly all 280 sealed cells, summarise
+python scripts/dead_beam_memory_posthoc.py    # the follow-up checks, from the saved results
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1459,7 +1521,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf` and `m30_wind_isolation_v2.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf`, `m30_wind_isolation_v2.pdf` and `m31_dead_beam_memory.pdf`.
 
 ## Quickstart
 
@@ -1472,7 +1534,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 119 tests (7 need the C++ library built)
+pytest                                                    # 122 tests (7 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1571,6 +1633,8 @@ scripts/
   dead_beam_flag_posthoc.py  follow-up checks on the dead-beam health-flag result
   wind_isolation_v2.py  tightened three-way fault isolation with continuous unlatching (M30)
   wind_isolation_v2_posthoc.py  follow-up checks on the tightened wind isolation result
+  dead_beam_memory.py  strided range-reading history dead-beam experiment (M31)
+  dead_beam_memory_posthoc.py  follow-up checks on the dead-beam memory result
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1593,16 +1657,17 @@ policies/
   lr_decay/       ten runs of twenty snapshots trained with linear learning-rate decay
   unified_recipe/ ten runs of twenty snapshots combining linear LR decay, both inputs and drag
   dead_beam_flag/ twenty runs (10 flagged, 10 unflagged) trained with mixed dead/blocked beams
+  dead_beam_memory/ ten runs trained with strided range-reading history (`range_history=5, stride=6`)
                   (snapshot files are left out of git, about 1.33 GB. The scripts rebuild
                   them, their training logs are here and results/ holds every outcome)
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m30_wind_isolation_v2.pdf         prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m30                            hypotheses written before the runs
+  m1_simulator.pdf ... m31_dead_beam_memory.pdf          prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m31                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           119 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           122 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
@@ -1618,9 +1683,10 @@ tests/           119 tests: behaviour, statistics, selection rules, run-time ass
 
 ## Roadmap
 
-1. Temporal memory (range-reading history or recurrent policy) for dead range beams,
-   after milestone 29 showed that a single-frame per-beam health flag on a feedforward
-   MLP does not solve a true blind spot.
+1. Compact memory (a recurrent policy or a small local occupancy representation) for dead
+   range beams, after milestones 29 and 31 showed that appending raw health flags or
+   stacked range frames to this `[128, 128]` feedforward MLP hurts clean dense-forest OOD
+   generalization without solving the blind spot.
 2. Replace the 21-beam fan with a model of the range deck the real vehicle carries: five
    directions, one wide cone each, nearest return. This is the largest remaining gap
    between the simulation and the hardware, and a policy for it will probably need memory.

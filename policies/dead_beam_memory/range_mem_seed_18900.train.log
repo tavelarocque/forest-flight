@@ -1,0 +1,34 @@
+sensor fault in training: mixed_dead_blocked
+motor lag in training: (0.03, 0.13)  past commands shown: 8  wind: (0.0, 0.15)
+velocities shown: 8  wind shown to the policy: True
+wind input: {'wind_source': 'truth', 'estimate_noise': 0.0, 'estimate_smoothing': 0.2, 'wind_blank': 0.2}
+linear drag in training: 0.25 s^-1
+range history: 5 frames (stride 6)
+learning rate: 0.0003 (linear)
+  100,000 steps  reward  -11.88  success   0.0%  episode   168 steps    6474 steps/s
+  200,000 steps  reward  -10.51  success   5.0%  episode   299 steps    7366 steps/s
+  300,000 steps  reward    1.09  success  58.0%  episode   396 steps    7715 steps/s
+  400,000 steps  reward    5.33  success  75.0%  episode   332 steps    7405 steps/s
+  500,000 steps  reward    6.68  success  80.0%  episode   292 steps    7295 steps/s
+  600,000 steps  reward    6.27  success  76.0%  episode   322 steps    7140 steps/s
+  700,000 steps  reward    8.03  success  85.0%  episode   263 steps    7116 steps/s
+  800,000 steps  reward    8.79  success  88.0%  episode   283 steps    7116 steps/s
+  900,000 steps  reward    9.10  success  89.0%  episode   253 steps    7158 steps/s
+1,000,000 steps  reward    9.48  success  90.0%  episode   264 steps    7146 steps/s
+1,100,000 steps  reward    9.86  success  90.0%  episode   272 steps    7086 steps/s
+1,200,000 steps  reward   10.53  success  92.0%  episode   251 steps    6986 steps/s
+1,300,000 steps  reward   10.71  success  91.0%  episode   256 steps    6909 steps/s
+1,400,000 steps  reward   11.92  success  97.0%  episode   260 steps    6697 steps/s
+1,500,000 steps  reward   11.79  success  96.0%  episode   247 steps    6601 steps/s
+1,600,000 steps  reward   10.32  success  90.0%  episode   227 steps    6550 steps/s
+1,700,000 steps  reward   11.54  success  95.0%  episode   229 steps    6591 steps/s
+1,800,000 steps  reward   10.60  success  92.0%  episode   221 steps    6619 steps/s
+1,900,000 steps  reward   10.62  success  91.0%  episode   217 steps    6642 steps/s
+2,000,000 steps  reward   11.60  success  96.0%  episode   221 steps    6646 steps/s
+2,100,000 steps  reward   11.61  success  95.0%  episode   221 steps    6635 steps/s
+2,200,000 steps  reward   12.08  success  97.0%  episode   221 steps    6623 steps/s
+2,300,000 steps  reward   11.52  success  94.0%  episode   218 steps    6519 steps/s
+2,400,000 steps  reward   12.62  success  99.0%  episode   236 steps    6429 steps/s
+2,500,000 steps  reward   11.94  success  96.0%  episode   237 steps    6394 steps/s
+2,600,000 steps  reward   11.90  success  96.0%  episode   220 steps    6415 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/dead_beam_memory/range_mem_seed_18900/policy.zip
