@@ -80,6 +80,11 @@ class ForestFlightEnv(gym.Env):
         drag: float = 0.0,
         velocity_noise: float = 0.0,
         velocity_bias: float = 0.0,
+        velocity_drift_rate: float = 0.0,
+        velocity_scale_error: float = 0.0,
+        velocity_dropout_time: float | None = None,
+        velocity_dropout_duration: float = 0.5,
+        velocity_dropout_mode: str = "freeze",
         mass_error: float = 0.0,
         beam_health: bool = False,
         params: QuadParams = QuadParams(),
@@ -159,12 +164,22 @@ class ForestFlightEnv(gym.Env):
         if self._wind_range is not None:
             assert len(self._wind_range) == 2 and 0.0 <= self._wind_range[0] <= self._wind_range[1]
             wind = self._wind_range[1]
-        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and velocity_noise >= 0.0 and velocity_bias >= 0.0 and action_history >= 1 and velocity_history >= 1 and range_history >= 1 and range_history_stride >= 1
+        assert motor_lag >= 0.0 and range_hold >= 1 and wind >= 0.0 and drag >= 0.0 and velocity_noise >= 0.0 and velocity_bias >= 0.0 and velocity_drift_rate >= 0.0 and velocity_dropout_duration >= 0.0 and action_history >= 1 and velocity_history >= 1 and range_history >= 1 and range_history_stride >= 1
+        assert velocity_dropout_mode in ("freeze", "zero"), f"unknown velocity_dropout_mode {velocity_dropout_mode!r}"
         self.motor_lag, self.range_hold, self.range_limit = float(motor_lag), int(range_hold), range_limit
         self.wind, self.drag, self.mass_error = float(wind), float(drag), float(mass_error)
         self.velocity_noise, self.velocity_bias = float(velocity_noise), float(velocity_bias)
+        self.velocity_drift_rate = float(velocity_drift_rate)
+        self.velocity_scale_error = float(velocity_scale_error)
+        self.velocity_dropout_time = None if velocity_dropout_time is None else float(velocity_dropout_time)
+        self.velocity_dropout_duration = float(velocity_dropout_duration)
+        self.velocity_dropout_mode = velocity_dropout_mode
         self._vel_bias = np.zeros(3)
         self._vel_rng = np.random.default_rng(0)
+        self._vel_drift = np.zeros(3)
+        self._vel_drift_rng = np.random.default_rng(0)
+        self._vel_last = np.zeros(3)
+        self._vel_frozen: np.ndarray | None = None
         self.action_history = int(action_history)
         self._past = np.zeros((self.action_history, 4))
         self.velocity_history, self.wind_shown = int(velocity_history), bool(wind_shown)
@@ -267,6 +282,11 @@ class ForestFlightEnv(gym.Env):
             self._vel_bias = self._vel_rng.normal(0.0, self.velocity_bias, 3) if self.velocity_bias > 0.0 else np.zeros(3)
         else:
             self._vel_bias = np.zeros(3)
+        self._vel_drift = np.zeros(3)
+        if self.velocity_drift_rate > 0.0:
+            self._vel_drift_rng = np.random.default_rng(self.forest_seed + 9876543)
+        self._vel_last = np.zeros(3)
+        self._vel_frozen = None
         if self._lag_range is not None:
             # Its own random stream, so drawing a lag changes nothing else about the flight.
             self.motor_lag = float(np.random.default_rng(self.forest_seed + 104729).uniform(*self._lag_range))
@@ -548,10 +568,30 @@ class ForestFlightEnv(gym.Env):
 
         ranges = self.sense()
         vel_body = rot.T @ sim.vel
+        if self.velocity_scale_error != 0.0:
+            vel_body = vel_body * (1.0 + self.velocity_scale_error)
         if self.velocity_bias > 0.0:
             vel_body = vel_body + self._vel_bias
+        if self.velocity_drift_rate > 0.0:
+            if self._steps > 0:
+                dt = self.substeps * self.params.timestep
+                self._vel_drift = self._vel_drift + self._vel_drift_rng.normal(0.0, self.velocity_drift_rate * np.sqrt(dt), 3)
+            vel_body = vel_body + self._vel_drift
         if self.velocity_noise > 0.0:
             vel_body = vel_body + self._vel_rng.normal(0.0, self.velocity_noise, 3)
+        if self.velocity_dropout_time is not None:
+            t_now = self._steps * self.substeps * self.params.timestep
+            in_dropout = self.velocity_dropout_time <= t_now < self.velocity_dropout_time + self.velocity_dropout_duration
+            if in_dropout:
+                if self.velocity_dropout_mode == "zero":
+                    vel_body = np.zeros(3)
+                else:
+                    if self._vel_frozen is None:
+                        self._vel_frozen = self._vel_last.copy() if self._steps > 0 else vel_body.copy()
+                    vel_body = self._vel_frozen
+            else:
+                self._vel_last = vel_body.copy()
+                self._vel_frozen = None
         velocity = vel_body / 5.0
 
         parts = [

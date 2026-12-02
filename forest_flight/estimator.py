@@ -381,3 +381,119 @@ class WindConsistencyMonitor:
                 if not self.latch:
                     self.tripped = False
         return self._fallback_value(p, r, a) if self.tripped else p.copy()
+
+
+class RangeMemoryFilter:
+    """Ego-centric local obstacle memory filter for forward range beams.
+
+    Uses only on-board attitude (`rot`, 3x3 body-to-world), body-frame velocity
+    (`vel_body`, m/s), and normalised range readings (`ranges_norm`, in [0, 1]).
+    Integrates body velocity into a local odometry frame, stores recent obstacle
+    hits in a fixed-capacity ring buffer, and projects unexpired hits onto the 21
+    forward horizontal fan beams via `min(raw, projected)`.
+
+    Hits below `min_store_range` are ignored when storing so blocked beams stuck
+    at 0.1-0.3 m are never memorized as obstacles.
+    """
+
+    def __init__(
+        self,
+        params: QuadParams = QuadParams(),
+        ttl: float = 1.0,
+        half_width_deg: float = 2.5,
+        min_store_range: float = 0.35,
+        max_store_range: float = 3.95,
+        min_project_range: float = 0.15,
+        z_band: float = 0.50,
+        control_step: float = 0.02,
+        max_points: int = 256,
+        only_fill_clear: bool = True,
+    ):
+        assert ttl >= 0.0 and half_width_deg > 0.0 and control_step > 0.0 and max_points >= 1
+        self.params = params
+        self.ttl = float(ttl)
+        self.half_width_rad = float(np.deg2rad(half_width_deg))
+        self.min_store_range = float(min_store_range)
+        self.max_store_range = float(max_store_range)
+        self.min_project_range = float(min_project_range)
+        self.z_band = float(z_band)
+        self.dt = float(control_step)
+        self.max_points = int(max_points)
+        self.only_fill_clear = bool(only_fill_clear)
+        self.beam_range = float(params.beam_range)
+        angles_deg = np.asarray(params.beam_angles, dtype=float)
+        self._fan_idx = np.flatnonzero(np.abs(angles_deg) <= 60.0)
+        self._fan_angles = np.deg2rad(angles_deg[self._fan_idx])
+        self._fan_cos = np.cos(self._fan_angles)
+        self._fan_sin = np.sin(self._fan_angles)
+        self.reset()
+
+    def reset(self) -> None:
+        self._odom_pos = np.zeros(3, dtype=float)
+        self._prev_vel_world = np.zeros(3, dtype=float)
+        self._has_prev = False
+        self._pts_pos = np.zeros((self.max_points, 3), dtype=float)
+        self._pts_age = np.zeros(self.max_points, dtype=float)
+        self._write_idx = 0
+        self._count = 0
+
+    def update(self, rot: np.ndarray, vel_body: np.ndarray, ranges_norm: np.ndarray) -> np.ndarray:
+        """Update odometry and memory with current sensor readings; return filtered normalised ranges."""
+        rot = np.asarray(rot, dtype=float)
+        vel_body = np.asarray(vel_body, dtype=float)
+        raw = np.array(ranges_norm, dtype=float, copy=True)
+        out = raw.copy()
+
+        vel_world = rot @ vel_body
+        if self._has_prev:
+            self._odom_pos = self._odom_pos + 0.5 * (self._prev_vel_world + vel_world) * self.dt
+            if self._count > 0:
+                self._pts_age[: self._count] += self.dt
+        self._prev_vel_world = vel_world
+        self._has_prev = True
+
+        # Store valid hits from the forward horizontal fan beams.
+        for k in range(len(self._fan_idx)):
+            idx = int(self._fan_idx[k])
+            r = float(raw[idx]) * self.beam_range
+            if self.min_store_range <= r <= self.max_store_range:
+                b_hit = np.array([r * self._fan_cos[k], r * self._fan_sin[k], 0.0], dtype=float)
+                self._pts_pos[self._write_idx] = self._odom_pos + rot @ b_hit
+                self._pts_age[self._write_idx] = 0.0
+                self._write_idx = (self._write_idx + 1) % self.max_points
+                if self._count < self.max_points:
+                    self._count += 1
+
+        if self._count == 0 or self.ttl <= 0.0:
+            return out
+
+        # Project unexpired hits into the current body frame.
+        active = self._pts_age[: self._count] <= self.ttl
+        if not np.any(active):
+            return out
+        rel_world = self._pts_pos[: self._count][active] - self._odom_pos
+        rel_body = rel_world @ rot  # (N, 3) equivalent to (rot.T @ rel_world.T).T
+        in_front = (rel_body[:, 0] > 0.0) & (np.abs(rel_body[:, 2]) <= self.z_band)
+        if not np.any(in_front):
+            return out
+        rb = rel_body[in_front]
+        dists = np.hypot(rb[:, 0], rb[:, 1])
+        valid = (dists >= self.min_project_range) & (dists < self.beam_range)
+        if not np.any(valid):
+            return out
+        rb = rb[valid]
+        dists_norm = dists[valid] / self.beam_range
+        phis = np.arctan2(rb[:, 1], rb[:, 0])
+
+        clear_thresh = self.max_store_range / self.beam_range
+        for k in range(len(self._fan_idx)):
+            idx = int(self._fan_idx[k])
+            if self.only_fill_clear and raw[idx] < clear_thresh:
+                continue
+            hit_mask = np.abs(phis - self._fan_angles[k]) <= self.half_width_rad
+            if np.any(hit_mask):
+                d_min = float(dists_norm[hit_mask].min())
+                if d_min < out[idx]:
+                    out[idx] = d_min
+        return out
+

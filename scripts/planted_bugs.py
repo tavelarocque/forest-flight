@@ -35,6 +35,23 @@ BUGS = [
      "count_ % config_.plan_every == 0", "count_ % config_.plan_every == 1"),
     ("policy: hidden layers lose their tanh", "src/policy.cpp",
      "out[r] = hidden ? std::tanh(sum) : sum;", "out[r] = sum;"),
+    ("wind estimator: Rodrigues rotation sign flipped", "src/estimator.cpp",
+     "const Vec3 neg_turned = -1.0 * turned;", "const Vec3 neg_turned = turned;"),
+    ("accel estimator: modelled thrust sign flipped", "src/estimator.cpp",
+     "const Vec3 push = specific_force - Vec3{0.0, 0.0, thrust / params_.mass};",
+     "const Vec3 push = specific_force + Vec3{0.0, 0.0, thrust / params_.mass};"),
+    ("tilt estimator: thrust reaction sign flipped", "src/estimator.cpp",
+     "Vec3 raw = {0.0, 0.0, -(thrust / weight_)};",
+     "Vec3 raw = {0.0, 0.0, (thrust / weight_)};"),
+    ("monitor: M30 unlatching disabled", "src/estimator.cpp",
+     "if (unlatch_above_ >= cfg_.isolate_unlatch_steps) {",
+     "if (unlatch_above_ >= cfg_.isolate_unlatch_steps + 1000) {"),
+    ("range memory: blocked-beam min_store_range guard dropped", "src/estimator.cpp",
+     "if (r >= min_store_range_ && r <= max_store_range_) {",
+     "if (r <= max_store_range_) {"),
+    ("unified obs: down vector sign flipped", "src/estimator.cpp",
+     "const Vec3 down = {-rot[6], -rot[7], -rot[8]};",
+     "const Vec3 down = {rot[6], rot[7], rot[8]};"),
 ]
 
 
