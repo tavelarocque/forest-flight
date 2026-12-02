@@ -1,145 +1,105 @@
 # forest-flight
 
-A quadrotor that learns to fly through forests it has never seen, in simulation, and a
-record of what it took to make that policy hold up outside the conditions it trained in.
+An autonomous quadrotor navigation stack in MuJoCo, trained with reinforcement learning,
+hardened for wind, motor lag, aerodynamic drag and sensor faults across 32 pre-registered
+milestones, and ported to dependency-free C++20.
 
-The vehicle is a Crazyflie-scale quadrotor in MuJoCo. It senses the world through a fan of
-laser range beams, a coarse lidar. A policy trained with reinforcement learning reads
-those ranges and flies to a goal 10 m away through randomly generated forests.
+The vehicle is a Crazyflie-scale quadrotor that senses obstacles through a 21-beam forward
+laser range fan (plus 5 side/rear beams and 1 downward beam) and flies to a goal 10 m away
+through unseen random forests.
 
-## The result
+## System at a glance
 
-Inside its training conditions the policy was good from the start: 99% of flights. The
-work was everything outside them. Trained once and shipped as it came out, it completed
-61% of flights in forest four times denser than it trained on, and 61% with five of its
-range beams stuck. Two changes, each tested on ten independent training runs with
-predictions written down first, brought that to 88% and over 99%.
+Inside its training range (0 to 0.20 trees/m^2), a single PPO run already reaches 99%
+success. The work in this repo is everything outside that range: 4x denser forests, real
+70 ms motor lag, aerodynamic drag, 20% wind, noisy/drifting velocity estimates, mid-flight
+sensor faults, and a verified C++20 flight stack.
 
-| What is shipped | Dense forest (0.80 trees per m^2) | Five beams blocked | Ten beams blocked | In training range |
+| Capability (M25 `unified` last snapshot, 10 runs, 200 sealed forests/run) | Result | Range across 10 runs | Milestone |
+| --- | --- | --- | --- |
+| Dense forest (0.80 trees/m^2), calm, 70 ms lag, drag 0.25 s^-1, IMU wind est. | 85.3% | 81.0% to 91.0% | M25 |
+| Dense forest (0.80), 10% wind / 20% wind (70 ms lag, drag, IMU) | 80.8% / 72.0% | 72.5% to 89.5% / 62.0% to 80.0% | M25 |
+| Dense forest (0.80), 10% wind at 110 ms motor lag (beyond 70 ms nominal) | 77.3% | 72.2% to 87.2% (4-cond avg) | M25 |
+| Sparse forest (0.15), 10% wind / left 5 range beams blocked | 99.5% / 99.1% | 10 of 10 runs >= 90% blocked | M25 |
+| Zero-shot noisy + biased policy velocity (0.05 m/s noise + 0.10 m/s bias, 20% wind) | 65.6% | 56.5% to 73.5% | M26 |
+| Three-way wind fault isolation (`isolate_v2`): false trips in normal air | 0.0% | 0.0% across 4,000 flights | M30 |
+| `isolate_v2` mid-flight IMU flip (1.5 s) / ref flip (`-vel`) / dual fault | 67.0% / 63.9% / 49.9% | 60.5% to 73.5% / 59.0% to 70.0% / 42.0% to 56.5% | M30 |
+| `isolate_v2` dual-fault end-of-flight wrong-latching (vs 27.7% M28 v1) | 6.8% | matches 50.2% blank floor | M30 |
+| Zero-shot VIO boundaries (0.80, 20% wind): drift 0.05 / 0.20; 0.5 s freeze / zero | 72.2% / 50.4%; 61.1% / 18.2% | 62.0% to 83.0% / 39.5% to 58.5% | M32 |
+| C++20 `unified` stack: differential tests, planted bugs caught, 50 Hz laptop step | 14/14, 14/14, 27.26 us mean / 44.17 us p99 | 0.22% of 20 ms (Apple Silicon laptop, not MCU) | M32 |
+
+![Side-by-side C++20 unified flight stack in a dense windy forest (0.80 trees/m^2, 20% wind, 70 ms lag, drag 0.25 s^-1) with a mid-flight IMU sign-flip at 1.5 s. Left: unmonitored, crashes after 2.1 s. Right: with M30 isolate_v2, trips at 1.60 s, isolates the healthy velocity-differenced reference, and reaches the goal after 3.9 s.](docs/figures/demo_unified.gif)
+
+Single-flight illustration on seed `37,000,001` (picked as the first matching forest from
+seed `37,000,000` via `python scripts/demo_unified.py --find 40`, using exported weights
+`cpp/weights/unified_run_15000.bin`). One flight shows the mechanism; the aggregate rates
+across 10 policies and 200 sealed forests per run are in the table above and in
+`docs/m30_wind_isolation_v2.pdf`.
+
+### What made it work
+
+- **Unified training recipe (M13 to M25):** combining blocked-edge range beams, wide motor
+  lag randomization (30 to 130 ms) with an 8-step command history, an 8-step velocity
+  history (160 ms), clean wind input with 1 in 5 flights blank, linear aerodynamic drag
+  (0.25 s^-1), and linear PPO learning-rate decay (3e-4 to 0 over 5.2M steps) produces a
+  policy whose final snapshot matches checkpoint selection (`unified`, 85.3% calm and
+  72.0% in 20% wind at 0.80 density under IMU estimation).
+- **Dissimilar-sensor wind fault isolation (M24, M27, M28, M30):** a primary body-frame
+  accelerometer wind estimator (`AccelWindEstimator`), an independent velocity-differenced
+  reference (`WindEstimator`), and a third tilt-equilibrium arbiter (`TiltWindEstimator`)
+  detect and isolate single-sensor faults with 0.0% false trips in normal flight, while
+  continuous unlatching (`isolate_v2`) cuts simultaneous dual-fault wrong-latching to 6.8%.
+- **Dependency-free C++20 flight stack (M6, M32):** `cpp/` implements the inner-loop rate
+  controller, classical gap pilot, all three wind estimators, `WindConsistencyMonitor`
+  with unlatching, `RangeMemoryFilter`, 96-float `UnifiedObsBuilder`, and MLP policy
+  inference with zero dynamic allocation in the control loop. All 14 differential tests
+  against Python pass (2e-16 N controllers, 1e-12 estimators/monitor, 1e-4 closed-loop
+  policy) and all 14 planted bugs are caught (`scripts/planted_bugs.py`).
+
+### What did not work (tested and documented)
+
+Every negative result was tested the same way (10 runs, sealed forests, pre-registered
+pass marks) and left in the record: a run-time brake monitor (M7), policy ensembles (M7),
+selecting between finished runs (M8), training longer at a constant learning rate (M9,
+M17), training with dead beams (M9), two-stage checkpoint selection when runs lacked the
+skill (M12), appending a 27-float per-beam health flag (`-13.9` points clean dense OOD,
+M29), stacking 4 past range frames on the `[128, 128]` MLP (`-33.4` points clean dense
+OOD, M31), and zero-shot `RangeMemoryFilter` obstacle projection (`-4.25` points clean
+dense flight, M32). Dead range beams remain unsolved for this feedforward MLP.
+
+### Methodology and limits
+
+- **Pre-registration and sealed evaluation:** every experiment from milestone 4 onward has
+  its hypotheses and decision bars written in `docs/prereg_*.md` before running (and
+  committed to git before running from milestone 13 onward). Test forests are never used
+  for training or selection, post-hoc findings are labelled as such, and all 32 milestones
+  have prose walkthroughs in `docs/m1_simulator.pdf` through `docs/m32_hardening.pdf`.
+- **Limits:** simulation only (MuJoCo, vertical trunks on flat ground, 10 m goal), linear
+  drag only (no quadratic body drag, ground effect or prop wash), navigation only, and a
+  21-beam forward fan rather than the real Crazyflie's 5-direction wide-cone range deck
+  (that sensor model and the hardware path are on hold until hardware is available). C++
+  timings are single-threaded desktop Apple Silicon laptop measurements, not
+  microcontroller or real-time guarantees.
+
+### Foundation: ideal-simulator sensor and selection results (M1 to M13)
+
+Before adding motor lag, wind, drag and VIO faults, milestones 1 to 13 established
+checkpoint selection and blocked-beam training in the idealised simulator (10 runs per
+row, 200 sealed forests per run; the 10-beam fault was never used in training):
+
+| What is shipped (ideal simulator, M12 to M13) | Dense forest (0.80 trees/m^2) | Five beams blocked | Ten beams blocked | In training range |
 | --- | --- | --- | --- | --- |
 | Train once, keep the final policy | 61.0% | 61.2% | 31.1% | 99.3% |
 | Choose the snapshot on a validation set | 81.9% | 61.0% | 18.4% | 99.8% |
 | Train with blocked beams, keep the final policy | 72.0% | 98.5% | 90.5% | 99.2% |
 | Both | 87.7% | 99.6% | 99.7% | 99.7% |
 
-Mean of ten training runs per row, 200 forests per run that no policy trained or was
-chosen on. The ten-beam fault was never used in training.
-
 ![Two policies flying the same forest with the same five range beams stuck. The one trained as before circles the goal until it runs out of time. The one trained with blocked beams flies straight to it.](docs/figures/demo_blocked.gif)
 
 One forest, picked to show the usual failure. The policy on the left is the best
 dense-forest policy of its batch on the validation forests, and completes a quarter of
-flights with this fault.
-
-What the two changes are:
-
-- **Choosing the snapshot.** A policy's skill outside its training range drifts up and
-  down as training continues, by about 40 points inside a single run. Saving snapshots and
-  keeping the one that flies best on separate validation forests gained 16 points in
-  dense forest over thirty runs in three experiments. One run was made worse.
-- **Training with blocked beams.** Choosing cannot supply a skill a run never learned. In
-  four runs of ten, no snapshot coped with a blocked sensor on both sides. Putting stuck
-  beams into half the training flights made every run learn it, and the skill carried
-  over to a fault that was never trained.
-
-What did not work, each tested the same way: a run-time brake monitor, ensembles of
-policies, choosing between finished policies, training with dead beams, training three
-times longer, and a two-stage selection rule on runs that lacked the skill. Dead beams
-are still unsolved.
-
-How it was done: every experiment from milestone 4 on has its hypotheses and pass marks
-written in `docs/prereg_*.md` before the run, and since milestone 13 committed to git
-before the run. Test forests are never used for training or for choosing. Results that
-were found after the fact are labelled as such. Each milestone has a prose walkthrough in
-`docs/` that says what can and cannot be claimed.
-
-Limits that apply to everything here: simulation only, one kind of forest, and ten runs
-per experiment. The table above is from an idealised simulator with instant motors and
-no wind. Flown in a harsher one without retraining, the final policy keeps its results in
-sparse forest and loses 11 points in dense forest under mild conditions and 40 under
-moderate ones, mostly to wind and motor lag. See "A less kind simulator" below. Motor
-lag has since been trained for: at the lag published for the real vehicle, about 70 ms, a
-retrained policy completes 76% of dense-forest flights where the one in the table would
-complete about 28%. See "Training with motor lag". Wind has been trained for too, with
-less success: with that lag and a wind of 10% of the vehicle's weight, the best recipe
-completes 66% of dense-forest flights against 76% in calm air, and the pre-registered
-bar for wind training was missed. Training twice as long did not close that gap. The
-cause is now known: the policy cannot tell it is being pushed. A diagnostic policy that
-is told the wind loses 1.7 points to that wind, where the ordinary one loses 9.9. An
-estimate of the wind worked out from the vehicle's own velocity and thrust keeps most of
-that gain in simulation, even with an error on every velocity reading, but this simulator
-has no air drag, which makes the estimate far easier than it would be in real air. One
-policy with both a velocity history and that estimate, trained on the noisy estimate,
-completes 74% of dense-forest flights in calm air (67% to 80% across ten runs) and 57%
-in a wind of 20% of weight (48% to 67%), and no longer collapses when the estimate is missing. A follow-up
-run on the same forests gave weak evidence that the noisy estimate during training, not
-the blank training flights, is what cost that policy skill against training on the true
-wind. With linear aerodynamic drag (0.25 s^-1) added to the simulator and a noisy
-body-frame accelerometer estimator replacing velocity differencing, the estimate still
-adds 11 points over the velocity history in a 20% wind (65% against 54%, 59% to 78%
-across ten runs) while staying level in calm air, though a sign-flipped wind input
-collapses performance to 23%. Separately, linearly decaying the PPO learning rate from 3e-4 to 0 over 5.2 million
-steps on the milestone 17 recipe lifted the final snapshot from 53% to 70% in a 10% wind
-(61% to 82% across ten runs) and collapsed the gap between chosen and final snapshots
-from 13.2 to 0.2 points. A run-time consistency monitor comparing the accelerometer wind
-estimate against a velocity-differenced reference caused zero false alarms in normal
-flight and rescued sign-flipped inputs from 21% to 40% (27% to 48% across ten runs) and
-mid-flight flips from 28% to 46%, while costing 5.6 points on frozen sensors and leaving
-large constant bias near the 41% blank floor. Combining linear learning-rate decay, both
-inputs (clean wind with one flight in five blank) and linear drag in one 5.2-million-step
-recipe gives the new best usable policy without needing checkpoint selection: the final
-snapshot completes 85% of dense-forest flights in calm air (81% to 91% across ten runs),
-81% in a 10% wind, 72% in a 20% wind (62% to 80%) and 77% at 110 ms lag under drag with
-the IMU estimator, while keeping blank-input fallback (48%) and monitor compatibility
-(47% on sign-flipped wind, 99.8% trips). Tested zero-shot with noisy and biased on-board
-policy velocity, `unified` loses under 1 point up to 0.15 m/s zero-mean noise, 3 points
-at 0.30 m/s, and 5.2 to 5.4 points under 0.05 m/s noise plus 0.10 m/s constant bias
-(79% calm, 76% to 87% across ten runs; 66% in 20% wind, 57% to 74%). Switching the
-consistency monitor's fallback from blanking to the velocity-differenced reference
-recovers near-normal performance across primary-estimator faults on `unified` (71% on
-sign-flipped wind, 64% to 76% across ten runs, +23.5 over blanking; 72% on large bias;
-70% on mid-flight flip; 68% on frozen sensors, +9.1 over unmonitored) with 0.0% false
-trips, while exposing a -28.4-point failure mode (19%, 14% to 25%) when the reference
-itself is corrupted. Adding a third dissimilar tilt-equilibrium wind arbiter
-(`TiltWindEstimator`, `fallback="isolate"`) eliminates that reference-fault collapse
-(65% vs 20% on sign-flipped reference, 60% to 73% across ten runs; 66% vs 42% on
-reference bias) with 0.0% false trips and 64% to 69% across primary faults, though both
-pre-registered readouts missed strictly (start-of-flight isolation missed `+15` over
-blanking by 0.15 to 0.85 points due to its 1.0 s warm-up, and dual-fault wrong-latching
-was 23.9% against a `<10%` bar). Tightening confirmation and adding continuous unlatching
-(`isolate_v2`) cuts dual-fault end-of-flight wrong-latching from 27.7% to 6.8% (matching
-blanking at 50%, 42% to 57% across ten runs, +1.2 over M28 v1 in 9 of 10 policies) with
-0.0% false trips, at a ~1.5-point trade-off on single-sensor faults (64% vs 65% in M28
-v1) from transient unlatching during dense-forest maneuvers. Testing whether a 27-float
-per-beam health flag (`beam_health=True`, `mixed_dead_blocked`, 2.6M steps) solves dead
-range beams refuted the observability-only explanation for this feedforward MLP:
-dead-beam gains over the matched unflagged control were `-1.7` to `+4.0` points (all
-within chance), while clean dense-forest generalization dropped `-13.9` points calm (59%
-vs 73%, 51% to 73% across ten runs) and `-9.9` points in 20% wind (48% vs 58%). Adding
-four strided past range scans (`range_history=5, stride=6`, 204 obs floats, 2.6M steps)
-on the same `[128, 128]` MLP likewise failed to improve dead or frozen beams (and was
-not used on `centre 5 dead`, where static history scored +1.6 points higher), while
-collapsing clean dense-forest generalization by `-33.4` points calm (40% vs 74%, 29% to
-54% across ten runs) and `-27.4` points in 20% wind (32% vs 59%, 21% to 41%) despite
-identical 95.8% training-range convergence. Wrapping three zero-training hardening tracks
-around `unified` (milestone 32, 240 sealed cells from seed 37,000,000) ported the full
-unified flight stack to dependency-free C++20 (14/14 differential tests, 14/14 planted
-bugs caught, 44.17 us p99 single-thread laptop timing for the full 50 Hz step), showed
-that a zero-shot `RangeMemoryFilter` does not cleanly solve dead beams (-4.25 points on
-clean dense flight, +3.70 left / -2.10 right half-fan), and mapped realistic VIO failure
-boundaries (low drift 0.05 costs -1.1 points while 0.20 drops -22.9 to 50%; scale error
-has a 20.4-point asymmetry between +15% at 77% and -15% at 57%; 0.5 s zero dropout
-collapses to 18% vs 61% for freeze while `isolate_v2` isolates the healthy accelerometer
-with 0.0% false trips in clean air). See
-"Training with wind", "Training twice as long", "Sensing the wind", "Estimating the
-wind", "Both inputs together", "Blank flights without noise", "Air drag and an
-accelerometer wind estimate", "A decaying learning rate", "A dissimilar-sensor wind
-consistency monitor", "The unified recipe", "Noisy and biased policy velocity",
-"Reference-switching wind fallback", "Three-way wind fault isolation", "Dead range beams
-with a per-beam health flag", "Tightened three-way wind fault isolation with unlatching",
-"Temporal range-reading memory for dead range beams" and "Unified stack hardening and
-C++20 port". The simulated range sensor is still richer than the one the real vehicle
-carries.
+flights with this fault. The full chronological record from milestone 1 to milestone 32
+follows below.
 
 ## First results: in and near the training range
 
@@ -277,9 +237,10 @@ compared step by step (software-in-the-loop).
 
 ```bash
 cmake -S cpp -B cpp/build && cmake --build cpp/build
-pytest tests/test_native.py                  # 14 C++ vs Python differential tests
-python scripts/planted_bugs.py               # break the C++ 14 ways, check the tests notice
-./cpp/build/ff_bench cpp/weights/forest_v1.bin
+pytest tests/test_native.py                              # 14 C++ vs Python differential tests
+python scripts/planted_bugs.py                           # break the C++ 14 ways, check the tests notice
+./cpp/build/ff_bench cpp/weights/unified_run_15000.bin   # benchmark the 96-obs unified stack
+python scripts/demo_unified.py                           # render the C++20 mid-flight fault demo
 ```
 
 - Controllers agree with the Python reference to 2e-16 N, wind estimators and monitor to
@@ -1647,7 +1608,7 @@ forest_flight/
   stats.py       intervals, rank correlation, permutation test and paired counts for reporting
   native.py      load the C++ library and fly it inside the simulator
   assurance.py   ensembles of policies, and a brake monitor with a recovery controller
-cpp/             C++20 flight code: controllers, classical pilot, policy inference, benchmark
+cpp/             C++20 flight code: controllers, classical pilot, unified stack, benchmark, weights (`unified_run_15000.bin`)
 scripts/
   train.py       train a policy
   evaluate.py    score pilots on held-out forests
@@ -1655,6 +1616,7 @@ scripts/
   view.py        3D viewer
   demo.py        milestone 1 demo: hand-written controller on a fixed route
   demo_blocked.py  animate two policies flying one forest with the same blocked beams
+  demo_unified.py  animate the C++20 unified stack surviving a mid-flight IMU flip
   census.py      train the same recipe with many seeds and measure the spread (resumable)
   assurance.py   run-time assurance experiment: brake monitor tuning and the ensemble test
   assurance_posthoc.py  follow-up check on whether disagreement warns of failure
