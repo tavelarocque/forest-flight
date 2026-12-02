@@ -121,15 +121,25 @@ on the same `[128, 128]` MLP likewise failed to improve dead or frozen beams (an
 not used on `centre 5 dead`, where static history scored +1.6 points higher), while
 collapsing clean dense-forest generalization by `-33.4` points calm (40% vs 74%, 29% to
 54% across ten runs) and `-27.4` points in 20% wind (32% vs 59%, 21% to 41%) despite
-identical 95.8% training-range convergence. See
+identical 95.8% training-range convergence. Wrapping three zero-training hardening tracks
+around `unified` (milestone 32, 240 sealed cells from seed 37,000,000) ported the full
+unified flight stack to dependency-free C++20 (14/14 differential tests, 14/14 planted
+bugs caught, 44.17 us p99 single-thread laptop timing for the full 50 Hz step), showed
+that a zero-shot `RangeMemoryFilter` does not cleanly solve dead beams (-4.25 points on
+clean dense flight, +3.70 left / -2.10 right half-fan), and mapped realistic VIO failure
+boundaries (low drift 0.05 costs -1.1 points while 0.20 drops -22.9 to 50%; scale error
+has a 20.4-point asymmetry between +15% at 77% and -15% at 57%; 0.5 s zero dropout
+collapses to 18% vs 61% for freeze while `isolate_v2` isolates the healthy accelerometer
+with 0.0% false trips in clean air). See
 "Training with wind", "Training twice as long", "Sensing the wind", "Estimating the
 wind", "Both inputs together", "Blank flights without noise", "Air drag and an
 accelerometer wind estimate", "A decaying learning rate", "A dissimilar-sensor wind
 consistency monitor", "The unified recipe", "Noisy and biased policy velocity",
 "Reference-switching wind fallback", "Three-way wind fault isolation", "Dead range beams
-with a per-beam health flag", "Tightened three-way wind fault isolation with unlatching"
-and "Temporal range-reading memory for dead range beams". The simulated range sensor is still
-richer than the one the real vehicle carries.
+with a per-beam health flag", "Tightened three-way wind fault isolation with unlatching",
+"Temporal range-reading memory for dead range beams" and "Unified stack hardening and
+C++20 port". The simulated range sensor is still richer than the one the real vehicle
+carries.
 
 ## First results: in and near the training range
 
@@ -257,27 +267,30 @@ Full tables are in `results/census/summary.md` and the walkthrough is `docs/m5_c
 
 ## Flight code in C++
 
-`cpp/` holds C++20 ports of the classical pilot, both controllers and the policy
-network's inference, with no dependencies beyond the standard library. The Python
-simulator loads the compiled library and flies it, so the same forest can be flown by
-either implementation and compared step by step (software-in-the-loop).
+`cpp/` holds dependency-free C++20 ports of the classical pilot, both controllers, the
+policy network's inference, and (as of milestone 32) the complete `unified` flight stack
+(`WindEstimator`, `AccelWindEstimator`, `TiltWindEstimator`, `WindConsistencyMonitor`
+with continuous unlatching, `RangeMemoryFilter`, and 96-float `UnifiedObsBuilder`) with
+zero dynamic allocation in the control loop. The Python simulator loads the compiled
+library and flies it, so the same forest can be flown by either implementation and
+compared step by step (software-in-the-loop).
 
 ```bash
 cmake -S cpp -B cpp/build && cmake --build cpp/build
-pytest tests/test_native.py                  # C++ against the Python reference
-python scripts/planted_bugs.py               # break the C++ eight ways, check the tests notice
+pytest tests/test_native.py                  # 14 C++ vs Python differential tests
+python scripts/planted_bugs.py               # break the C++ 14 ways, check the tests notice
 ./cpp/build/ff_bench cpp/weights/forest_v1.bin
 ```
 
-- Controllers agree with the Python reference to 2e-16 N. The classical pilot flies 40
-  complete flights with the same outcome and paths within 3e-14 m. The policy's flights
-  agree to 2.5e-7 m, the limit of 32-bit arithmetic.
-- All eight planted bugs are caught. The first run caught seven: an angle-wrap bug
-  survived because no flight in the project ever turns around. A test that plans from
-  every heading toward goals in every direction closed the gap.
-- Per control step on an Apple silicon laptop: planning 2.1 microseconds, policy
-  inference 16 microseconds, both under 1% of their time budget. These are desktop
-  figures. Nothing has run on a microcontroller.
+- Controllers agree with the Python reference to 2e-16 N, wind estimators and monitor to
+  1e-12, classical pilot flights to 3e-14 m, and closed-loop 96-obs `unified` policy
+  flights within float32 tolerance (`1e-4`).
+- All 14 planted bugs are caught (8 original + 6 unified-stack bugs).
+- Per 50 Hz control step on an Apple silicon MacBook Air (200,000 calls, single thread):
+  planning 2.02 us, `RangeMemoryFilter` 8.50 us, wind estimators + monitor + 96-obs
+  assembly 0.09 us, 96-obs policy inference 21.11 us, full `unified` step 27.26 us mean
+  / 44.17 us p99 (0.22% of a 20 ms step). These are desktop laptop figures, not
+  microcontroller or real-time numbers.
 
 ## Run-time assurance
 
@@ -1505,6 +1518,64 @@ python scripts/dead_beam_memory.py            # train range_mem, fly all 280 sea
 python scripts/dead_beam_memory_posthoc.py    # the follow-up checks, from the saved results
 ```
 
+## Unified stack hardening and C++20 port
+
+Milestone 32 wraps three zero-training hardening tracks around the existing 10 Milestone
+25 `unified` last snapshots (96-float observation, zero retraining), evaluated on 200
+sealed forests per cell from seed `37,000,000` (`240` policy-cell rows across 24 cells,
+`70 ms` motor lag, linear drag `0.25 s^-1`, `AccelWindEstimator(0.3, 0.2, 0.2)`).
+Hypotheses are in `docs/prereg_m32.md`, committed before the run (`df83bea`). Tables are
+in `results/m32_hardening/` and the walkthrough is `docs/m32_hardening.pdf`.
+
+| Track A: `RangeMemoryFilter` (zero-shot) | No Mem mean (range) | Range Mem mean (range) | Paired Delta (SE) |
+| --- | --- | --- | --- |
+| Clean, dense 0.80, wind 20% | 73.3% (64.0 to 80.5) | 69.0% (58.0 to 75.5) | -4.25 (1.41) |
+| Centre 5 dead, sparse 0.15, calm | 71.5% (65.0 to 82.5) | 72.7% (66.0 to 80.0) | +1.15 (0.89) |
+| Centre 5 dead, dense 0.50, wind 10% | 30.1% (22.5 to 44.5) | 30.8% (23.0 to 39.0) | +0.65 (1.21) |
+| Left half dead, dense 0.50, wind 10% | 63.9% (43.5 to 88.0) | 67.5% (49.5 to 83.5) | +3.70 (3.29) |
+| Right half dead, dense 0.50, wind 10% | 70.3% (49.0 to 88.0) | 68.2% (44.5 to 87.5) | -2.10 (1.50) |
+| Left 5 blocked, sparse 0.15, wind 10% | 99.4% (99.0 to 100.0) | 99.2% (98.0 to 100.0) | -0.15 (0.29) |
+
+| Track B: VIO degradation (dense 0.80, wind 20%) | SR mean (range) | Delta vs Clean (SE) | Monitor (Trip / IsoP / IsoR) |
+| --- | --- | --- | --- |
+| Clean VIO + `isolate_v2` | 73.3% (64.0 to 80.5) | +0.00 (0.00) | 0.0% / 0.0% / 0.0% |
+| Drift `0.05` / `0.10` / `0.20` m/s/sqrt(s) | 72.2% / 67.3% / 50.4% | -1.10 / -5.95 / -22.90 | |
+| Scale `+15%` / `+30%` / `-15%` | 77.1% / 78.1% / 56.7% | +3.80 / +4.80 / -16.60 | |
+| Freeze `0.5 s` (no monitor / `+ isolate_v2`) | 61.1% / 59.6% | -12.20 / -13.65 | 45.5% / 27.4% / 2.6% |
+| Freeze `1.0 s` (`+ isolate_v2`) | 38.2% (29.0 to 51.5) | -35.05 (1.82) | 72.8% / 40.6% / 7.3% |
+| Zero `0.5 s` (no monitor / `+ isolate_v2`) | 18.2% / 18.4% | -55.10 / -54.90 | 87.2% / 62.3% / 0.1% |
+
+![Left: Track A zero-shot RangeMemoryFilter vs baseline across six scenarios. Right: Track B VIO drift, scale error, and velocity dropouts on dense 0.80 forests in 20% wind.](docs/figures/m32_hardening.png)
+
+- Five of nine pre-registered predictions held (Track A: `1/3`, Track B: `1/3`, Track C:
+  `3/3`).
+- **Track C (C++20 `unified` stack, C1 to C3 held):** All six new C++20 components
+  (`WindEstimator`, `AccelWindEstimator`, `TiltWindEstimator`, `WindConsistencyMonitor`
+  with M30 unlatching, `RangeMemoryFilter`, and `UnifiedObsBuilder`) pass `14/14`
+  differential tests against Python, catch `14/14` planted bugs, and run a full 50 Hz
+  unified step in `27.26 us` mean / `44.17 us` p99 (`0.22%` of `20 ms`) single-threaded
+  on an Apple Silicon MacBook Air (laptop figures only, not microcontroller timings).
+- **Track A (`RangeMemoryFilter`, A2 held, A1 and A3 wrong):** Blocked-beam tolerance
+  stayed intact (`99.2%` vs `99.4%`), but zero-shot obstacle projection regressed clean
+  dense flight by `-4.25` points (`69.0%` vs `73.3%`, SE `1.41`, worse in `8/10` runs)
+  and gave no reliable half-fan gain (`+3.70` left, `-2.10` right). Keep it off by
+  default on `unified`.
+- **Track B (VIO degradation, B1 held, B2 and B3 wrong):** Low drift (`0.05`) cost
+  `-1.10` points while high drift (`0.20`) dropped `-22.90` points (`50.4%`). Scale error
+  showed an unpredicted `20.4`-point asymmetry (`+15%` rose to `77.1%` in `10/10` runs;
+  `-15%` dropped to `56.7%` in `10/10` runs). Zeroing velocity for `0.5 s` collapsed to
+  `18.2%` (`80.3%` crashes) vs `61.1%` for a `0.5 s` freeze; `isolate_v2` had `0.0%`
+  false trips in clean air and consistently isolated the healthy accelerometer during
+  dropouts (`27.4%` vs `2.6%` on freeze, `62.3%` vs `0.1%` on zero; B3 missed strictly
+  because `0.5 s` freeze tripped `45.5%` vs the `>50%` bar).
+- Limits: zero-shot filter only, synthetic VIO fault magnitudes, Apple Silicon laptop
+  timings, linear drag only (`0.25 s^-1`), 21 forward beams, simulation only.
+
+```bash
+python scripts/m32_hardening.py               # fly all 240 sealed cells, summarise
+python scripts/m32_hardening_posthoc.py       # paired checks, scorecard and figure
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1521,7 +1592,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf`, `m30_wind_isolation_v2.pdf` and `m31_dead_beam_memory.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf`, `m30_wind_isolation_v2.pdf`, `m31_dead_beam_memory.pdf` and `m32_hardening.pdf`.
 
 ## Quickstart
 
@@ -1534,7 +1605,7 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -e ".[train,dev]"
 
-pytest                                                    # 122 tests (7 need the C++ library built)
+pytest                                                    # 134 tests (14 need the C++ library built)
 mjpython scripts/view.py --model policies/forest_v1.zip   # watch the policy fly
 mjpython scripts/view.py --pilot gap                      # watch the classical pilot
 mjpython scripts/view.py                                  # watch the blind baseline
@@ -1635,6 +1706,8 @@ scripts/
   wind_isolation_v2_posthoc.py  follow-up checks on the tightened wind isolation result
   dead_beam_memory.py  strided range-reading history dead-beam experiment (M31)
   dead_beam_memory_posthoc.py  follow-up checks on the dead-beam memory result
+  m32_hardening.py  unified stack hardening (RangeMemoryFilter, VIO drift/scale/dropouts, M32)
+  m32_hardening_posthoc.py  paired analysis, scorecard and figure for M32
   export_policy.py  write a policy's network to the binary file the C++ code loads
   planted_bugs.py   break the C++ on purpose and check the tests catch it
   figures.py     regenerate the figures in docs/figures from the simulator and saved logs
@@ -1663,11 +1736,11 @@ policies/
   *.train.log                    their training logs
   eval_*.log                     raw evaluation output behind the results tables
 docs/
-  m1_simulator.pdf ... m31_dead_beam_memory.pdf          prose walkthrough of each milestone
-  prereg_m4.md, m5, m7 to m31                            hypotheses written before the runs
+  m1_simulator.pdf ... m32_hardening.pdf                 prose walkthrough of each milestone
+  prereg_m4.md, m5, m7 to m32                            hypotheses written before the runs
   src/, figures/                                         their sources
 results/         saved per-forest outcomes and summaries from larger runs
-tests/           122 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
+tests/           134 tests: behaviour, statistics, selection rules, run-time assurance, and C++ against Python
 ```
 
 ## Conventions
