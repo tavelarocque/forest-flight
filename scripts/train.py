@@ -79,6 +79,9 @@ def main() -> None:
     parser.add_argument("--wind-blank", type=float, default=0.0, help="probability that the wind input reads zero for a whole flight")
     parser.add_argument("--drag", type=float, default=0.0, help="linear aerodynamic drag rate in s^-1 (0.0 disables drag)")
     parser.add_argument("--beam-health", action="store_true", help="append a per-beam health flag (1.0 healthy, 0.0 dead) to the observation")
+    parser.add_argument("--recurrent", action="store_true", help="train with RecurrentPPO (MlpLstmPolicy) instead of feedforward PPO")
+    parser.add_argument("--lstm-hidden-size", type=int, default=128, help="LSTM hidden state size when --recurrent is set")
+    parser.add_argument("--n-lstm-layers", type=int, default=1, help="number of LSTM layers when --recurrent is set")
     parser.add_argument("--single-process", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=0,
                         help="also save a snapshot of the policy every this many steps, under <out>/checkpoints")
@@ -108,6 +111,8 @@ def main() -> None:
         print(f"range history: {args.range_history} frames (stride {args.range_history_stride})", flush=True)
     if args.beam_health:
         print("per-beam health flag enabled", flush=True)
+    if args.recurrent:
+        print(f"recurrent LSTM policy: hidden={args.lstm_hidden_size}, layers={args.n_lstm_layers}", flush=True)
     vec_cls = DummyVecEnv if args.single_process else SubprocVecEnv
     venv = make_vec_env(
         ForestFlightEnv,
@@ -125,7 +130,33 @@ def main() -> None:
     if args.lr_schedule != "constant":
         print(f"learning rate: {args.lr} ({args.lr_schedule})", flush=True)
 
-    if args.init is not None:
+    if args.recurrent:
+        from sb3_contrib import RecurrentPPO
+
+        if args.init is not None:
+            model = RecurrentPPO.load(args.init, env=venv, learning_rate=lr_value, seed=args.seed)
+        else:
+            model = RecurrentPPO(
+                "MlpLstmPolicy",
+                venv,
+                n_steps=8192 // args.envs,
+                batch_size=1024,
+                n_epochs=5,
+                gamma=0.99,
+                gae_lambda=0.95,
+                learning_rate=lr_value,
+                ent_coef=0.0,
+                policy_kwargs={
+                    "lstm_hidden_size": args.lstm_hidden_size,
+                    "n_lstm_layers": args.n_lstm_layers,
+                    "enable_critic_lstm": True,
+                    "net_arch": {"pi": [128], "vf": [128]},
+                    "log_std_init": -1.0,
+                },
+                seed=args.seed,
+                device="cpu",
+            )
+    elif args.init is not None:
         model = PPO.load(args.init, env=venv, learning_rate=lr_value, seed=args.seed)
     else:
         model = PPO(
