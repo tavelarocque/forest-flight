@@ -2092,12 +2092,84 @@ def m31_dead_beam_memory() -> None:
     plt.close(fig)
 
 
+def m33_dead_beam_recurrent() -> None:
+    """Left: dead, frozen and blocked range beams across recurrent_mem, dead_unflagged and unified. Right: clean dense forest, and wiping the memory with and without dead beams."""
+    try:
+        import json
+        import dead_beam_recurrent as m33
+        import dead_beam_recurrent_posthoc as post
+        _, s, _ = post.load()
+    except (FileNotFoundError, KeyError, AssertionError, TypeError):
+        print("  (no dead-beam-recurrent results yet, skipping m33_dead_beam_recurrent)")
+        return
+    rm, uf, un = s[m33.RECURRENT_MEM], s[m33.UNFLAGGED], s[m33.UNIFIED]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(11.8, 4.5), gridspec_kw={"width_ratios": [1.55, 1]}, sharey=True)
+    l_conds = [("left half\n0.15 calm", m33.LHALF_SP), ("right half\n0.15 calm", m33.RHALF_SP), ("centre 5\n0.15 calm", m33.C5_SP),
+               ("centre 5\n0.50 w10", m33.C5_D50), ("left half\n0.50 w10", m33.LHALF_D50), ("frozen 5\n0.15 calm", m33.FRZ_SP),
+               ("blocked 5\n0.15 w10", m33.BLK_SP)]
+    xl = np.arange(len(l_conds))
+    w = 0.26
+    groups = [(rm, GREEN, "recurrent_mem (LSTM, 2.6M)"), (uf, ORANGE, "dead_unflagged (M29, MLP, 2.6M)"), (un, BLUE, "unified (M25, MLP, 5.2M)")]
+    for j, (grp, col, label) in enumerate(groups):
+        means = [grp[c].mean() for _, c in l_conds]
+        errs = [grp[c].std(ddof=1) / np.sqrt(len(grp[c])) for _, c in l_conds]
+        left.bar(xl + (j - 1) * w, means, w, yerr=errs, color=col, label=label, error_kw={"lw": 0.9, "capsize": 2})
+    left.axvline(4.5, color="#888888", ls=":", lw=1.0)
+    left.set_xticks(xl)
+    left.set_xticklabels([l for l, _ in l_conds], fontsize=7.8)
+    left.set_ylim(0, 108)
+    left.set_yticks(range(0, 101, 20))
+    left.set_ylabel("success on 200 sealed forests (%)", fontsize=8.5)
+    left.set_title("Dead, frozen and blocked range beams", fontsize=9.5)
+    left.legend(fontsize=7.3, loc="lower left", frameon=True, framealpha=0.92)
+    left.grid(axis="y", alpha=0.25)
+
+    r_conds = [("clean 0.80\ncalm", m33.CLEAN_CALM), ("clean 0.80\nwind 20%", m33.CLEAN_W20)]
+    xr = np.arange(len(r_conds))
+    for j, (grp, col, label) in enumerate(groups):
+        means = [grp[c].mean() for _, c in r_conds]
+        errs = [grp[c].std(ddof=1) / np.sqrt(len(grp[c])) for _, c in r_conds]
+        right.bar(xr + (j - 1) * w, means, w, yerr=errs, color=col, error_kw={"lw": 0.9, "capsize": 2})
+        for xi, m, e in zip(xr, means, errs):
+            right.text(xi + (j - 1) * w, m + e + 1.5, f"{m:.0f}", ha="center", fontsize=7.2)
+    pairs = [("centre 5 dead\n0.15 calm", rm[m33.C5_SP], rm[m33.C5_RESET])]
+    check = ROOT / "results" / "dead_beam_recurrent" / "reset_check.jsonl"
+    if check.exists():
+        rows = {(r["pilot"], r["cell"]): r for r in map(json.loads, filter(str.strip, check.read_text().splitlines()))}
+        names = [f"recurrent_mem_seed_{19000 + 100 * i}" for i in range(10)]
+        try:
+            kept = np.array([100 * np.mean(rows[(n, "clean, sparse 0.15, calm")]["success"]) for n in names])
+            wiped = np.array([100 * np.mean(rows[(n, "clean, sparse 0.15, calm, reset memory")]["success"]) for n in names])
+            pairs.append(("no dead beams\n0.15 calm", kept, wiped))
+        except KeyError:
+            pass
+    x0 = 2.15
+    ticks, labels = [0, 1], [l for l, _ in r_conds]
+    for k, (label, kept, wiped) in enumerate(pairs):
+        x = x0 + 0.95 * k
+        for dx, vals, col, lab in ((-w / 2, kept, GREEN, None), (w / 2, wiped, RED, "recurrent_mem, memory wiped every step" if k == 0 else None)):
+            m, e = vals.mean(), vals.std(ddof=1) / np.sqrt(len(vals))
+            right.bar(x + dx, m, w, yerr=e, color=col, label=lab, error_kw={"lw": 0.9, "capsize": 2})
+            right.text(x + dx, m + e + 1.5, f"{m:.0f}", ha="center", fontsize=7.2)
+        ticks.append(x)
+        labels.append(label)
+    right.axvline(1.5, color="#888888", ls=":", lw=1.0)
+    right.set_xticks(ticks)
+    right.set_xticklabels(labels, fontsize=7.6)
+    right.set_title("Clean dense forest, and wiping the memory", fontsize=9.5)
+    right.legend(fontsize=7.3, loc="upper left", frameon=True, framealpha=0.92)
+    right.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(FIG / "m33_dead_beam_recurrent.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
     for make in (step_response, blind_route, beam_geometry, training_curves, density_sweep,
                  m4_density, m4_faults, m4_speed, m5_census,
                  m7_ensemble, m7_disagreement, m8_selection,
                  m9_faults, m9_drift, m10_runs, m10_rules,
-                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback, m28_wind_isolation, m29_dead_beam_flag, m30_wind_isolation_v2, m31_dead_beam_memory):
+                 m11_matrix, m11_tradeoffs, m12_grid, m12_rules, m13_grids, m13_conditions, m14_ladder, m15_lag, m16_wind, m17_long, m18_sense, m19_estimate, m20_both, m21_blank, m22_drag_accel, m23_lr_decay, m24_wind_monitor, m25_unified_recipe, m26_velocity_noise, m27_wind_fallback, m28_wind_isolation, m29_dead_beam_flag, m30_wind_isolation_v2, m31_dead_beam_memory, m33_dead_beam_recurrent):
         make()
         print("made", make.__name__)

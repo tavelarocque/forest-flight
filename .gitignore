@@ -21,3 +21,4 @@ policies/lr_decay/*.zip
 policies/unified_recipe/*.zip
 policies/dead_beam_flag/*.zip
 policies/dead_beam_memory/*.zip
+policies/dead_beam_recurrent/*.zip

@@ -1,0 +1,34 @@
+sensor fault in training: mixed_dead_blocked
+motor lag in training: (0.03, 0.13)  past commands shown: 8  wind: (0.0, 0.15)
+velocities shown: 8  wind shown to the policy: True
+wind input: {'wind_source': 'truth', 'estimate_noise': 0.0, 'estimate_smoothing': 0.2, 'wind_blank': 0.2}
+linear drag in training: 0.25 s^-1
+recurrent LSTM policy: hidden=128, layers=1
+learning rate: 0.0003 (linear)
+  100,000 steps  reward  -11.20  success   0.0%  episode   166 steps    2051 steps/s
+  200,000 steps  reward   -6.22  success  15.0%  episode   298 steps    1535 steps/s
+  300,000 steps  reward    4.46  success  78.0%  episode   397 steps    1347 steps/s
+  400,000 steps  reward    5.50  success  73.0%  episode   240 steps    1341 steps/s
+  500,000 steps  reward    4.38  success  72.0%  episode   327 steps    1310 steps/s
+  600,000 steps  reward    5.97  success  72.0%  episode   254 steps    1316 steps/s
+  700,000 steps  reward    8.14  success  84.0%  episode   240 steps    1339 steps/s
+  800,000 steps  reward    5.71  success  77.0%  episode   213 steps    1360 steps/s
+  900,000 steps  reward    7.00  success  77.0%  episode   240 steps    1373 steps/s
+1,000,000 steps  reward    8.54  success  87.0%  episode   248 steps    1370 steps/s
+1,100,000 steps  reward    9.49  success  87.0%  episode   236 steps    1382 steps/s
+1,200,000 steps  reward   10.12  success  92.0%  episode   215 steps    1400 steps/s
+1,300,000 steps  reward    9.66  success  89.0%  episode   223 steps    1415 steps/s
+1,400,000 steps  reward   10.70  success  93.0%  episode   214 steps    1433 steps/s
+1,500,000 steps  reward   10.45  success  91.0%  episode   214 steps    1445 steps/s
+1,600,000 steps  reward   11.18  success  93.0%  episode   208 steps    1460 steps/s
+1,700,000 steps  reward   10.26  success  89.0%  episode   207 steps    1476 steps/s
+1,800,000 steps  reward   10.77  success  91.0%  episode   204 steps    1492 steps/s
+1,900,000 steps  reward   11.69  success  95.0%  episode   201 steps    1508 steps/s
+2,000,000 steps  reward   11.62  success  95.0%  episode   199 steps    1518 steps/s
+2,100,000 steps  reward   11.43  success  95.0%  episode   193 steps    1533 steps/s
+2,200,000 steps  reward   11.14  success  92.0%  episode   195 steps    1545 steps/s
+2,300,000 steps  reward   11.71  success  94.0%  episode   201 steps    1556 steps/s
+2,400,000 steps  reward   11.92  success  96.0%  episode   196 steps    1569 steps/s
+2,500,000 steps  reward   12.12  success  96.0%  episode   200 steps    1577 steps/s
+2,600,000 steps  reward   12.33  success  97.0%  episode   195 steps    1589 steps/s
+saved /Users/tavelarocque/CODE/forest-flight/runs/dead_beam_recurrent/recurrent_mem_seed_19800/policy.zip
