@@ -1,8 +1,9 @@
 # forest-flight
 
 An autonomous quadrotor navigation stack in MuJoCo, trained with reinforcement learning,
-hardened for wind, motor lag, aerodynamic drag and sensor faults across 32 pre-registered
-milestones, and ported to dependency-free C++20.
+hardened for wind, motor lag, aerodynamic drag and sensor faults, ported to dependency-free
+C++20, and run unchanged on the PX4 autopilot in software-in-the-loop with Gazebo, across 34
+pre-registered milestones.
 
 The vehicle is a Crazyflie-scale quadrotor that senses obstacles through a 21-beam forward
 laser range fan (plus 5 side/rear beams and 1 downward beam) and flies to a goal 10 m away
@@ -27,6 +28,7 @@ sensor faults, and a verified C++20 flight stack.
 | `isolate_v2` dual-fault end-of-flight wrong-latching (vs 27.7% M28 v1) | 6.8% | matches 50.2% blank floor | M30 |
 | Zero-shot VIO boundaries (0.80, 20% wind): drift 0.05 / 0.20; 0.5 s freeze / zero | 72.2% / 50.4%; 61.1% / 18.2% | 62.0% to 83.0% / 39.5% to 58.5% | M32 |
 | C++20 `unified` stack: differential tests, planted bugs caught, 50 Hz laptop step | 14/14, 14/14, 27.26 us mean / 44.17 us p99 | 0.22% of 20 ms (Apple Silicon laptop, not MCU) | M32 |
+| Same C++20 stack in PX4 v1.18.0 SITL with Gazebo (x500, Froude scale s = 5, calm, no retraining), 0.15 / 0.30 trees/m^2 | 96% / 92% | 50 sealed forests each; MuJoCo 100% / 100%; gap pilot 98% / 86% | M34 |
 
 ![Side-by-side C++20 unified flight stack in a dense windy forest (0.80 trees/m^2, 20% wind, 70 ms lag, drag 0.25 s^-1) with a mid-flight IMU sign-flip at 1.5 s. Left: unmonitored, crashes after 2.1 s. Right: with M30 isolate_v2, trips at 1.60 s, isolates the healthy velocity-differenced reference, and reaches the goal after 3.9 s.](docs/figures/demo_unified.gif)
 
@@ -73,9 +75,9 @@ clean dense OOD, M33). Dead range beams remain unsolved.
 - **Pre-registration and sealed evaluation:** every experiment from milestone 4 onward has
   its hypotheses and decision bars written in `docs/prereg_*.md` before running (and
   committed to git before running from milestone 13 onward). Test forests are never used
-  for training or selection, post-hoc findings are labelled as such, and all 33 milestones
-  have prose walkthroughs in `docs/m1_simulator.pdf` through `docs/m33_dead_beam_recurrent.pdf`.
-- **Limits:** simulation only (MuJoCo, vertical trunks on flat ground, 10 m goal), linear
+  for training or selection, post-hoc findings are labelled as such, and all 34 milestones
+  have prose walkthroughs in `docs/m1_simulator.pdf` through `docs/m34_px4_sitl.pdf`.
+- **Limits:** simulation only (MuJoCo, plus PX4 software-in-the-loop with Gazebo from milestone 34; vertical trunks on flat ground, 10 m goal), linear
   drag only (no quadratic body drag, ground effect or prop wash), navigation only, and a
   21-beam forward fan rather than the real Crazyflie's 5-direction wide-cone range deck
   (that sensor model and the hardware path are on hold until hardware is available). C++
@@ -99,7 +101,7 @@ row, 200 sealed forests per run; the 10-beam fault was never used in training):
 
 One forest, picked to show the usual failure. The policy on the left is the best
 dense-forest policy of its batch on the validation forests, and completes a quarter of
-flights with this fault. The full chronological record from milestone 1 to milestone 33
+flights with this fault. The full chronological record from milestone 1 to milestone 34
 follows below.
 
 ## First results: in and near the training range
@@ -1592,6 +1594,61 @@ python scripts/dead_beam_recurrent_posthoc.py      # the follow-up checks, from 
 python scripts/dead_beam_recurrent_reset_check.py  # memory wiped without dead beams (exploratory)
 ```
 
+## Both pilots on a real autopilot stack (PX4 software-in-the-loop)
+
+Every earlier result came from forest-flight's own MuJoCo simulator. This milestone moved both
+pilots, unchanged, onto PX4 v1.18.0 in software-in-the-loop with Gazebo Harmonic (gz-sim
+8.10.0), so PX4's own EKF2 estimator and controllers sit between the pilot and the motors.
+The vehicle is PX4's x500 (2 kg) with its 2D lidar moved over the body centre, flown under
+Froude scaling `s = 5` (lengths x5, speeds and times x2.24, rates /2.24, thrust as a fraction
+of hover), so both pilots see the PX4 world divided back into Crazyflie units. The gap
+pilot's planner sends velocity setpoints; the C++20 `unified` stack (M25 policy,
+`isolate_v2` monitor) sends body rates and thrust as `MPC_THR_HOVER * (1 + a0)`, both over
+MAVLink offboard at 50 Hz model time. 240 scored flights (20 empty fields and 50 sealed
+forests at each of two densities, per pilot, from seed `39,000,000`) were paired with the
+same forests in MuJoCo. Hypotheses and three dated amendments are in `docs/prereg_m34.md`,
+tables in `results/m34_px4/summary.md`, and the walkthrough is `docs/m34_px4_sitl.pdf`.
+
+| Pilot | Condition | MuJoCo | PX4 SITL | PX4 - MuJoCo | Paired exact McNemar p |
+| --- | --- | --- | --- | --- | --- |
+| Gap pilot (planner only) | empty field (20) | 20/20 | 20/20 | 0 | |
+| Gap pilot (planner only) | 0.15 trees/m^2 (50) | 50/50 | 49/50 | -2 pts | 1.00 |
+| Gap pilot (planner only) | 0.30 trees/m^2 (50) | 45/50 | 43/50 | -4 pts | 0.69 |
+| C++20 `unified` stack | empty field (20) | 20/20 | 20/20 | 0 | |
+| C++20 `unified` stack | 0.15 trees/m^2 (50) | 50/50 | 48/50 | -4 pts | 0.50 |
+| C++20 `unified` stack | 0.30 trees/m^2 (50) | 50/50 | 46/50 | -8 pts | 0.12 |
+
+![Success on the same 50 forests in MuJoCo and PX4 software-in-the-loop, with 95% Wilson intervals.](docs/figures/m34_px4.png)
+
+- Five of eight predictions held (`P1` to `P4`, `P8`). Readout 1 (classical guidance carries
+  over when PX4 flies) is **yes**. Readout 2 (the learned policy carries over zero-shot) is
+  **yes**, more fully than predicted: `P5` (a drop of more than 10 points) and `P6` (learned
+  below the gap pilot) failed because the drop did not come. In PX4 the two pilots were level
+  within chance (`96%` vs `98%`, `92%` vs `86%`). `P7` failed at exactly half: 3 of the 6
+  learned failures were tree collisions.
+- No timeouts. Every out-of-bounds flight sank below the height floor. All three learned
+  collisions came within about 1 s of the policy taking over from PX4's hover, at nearly the
+  same spot: a lead on the handover, not tested here.
+- Check 1 (Gazebo lidar against forest-flight's beams) failed three times before passing
+  (`260/260` tree hits within 5 cm, `967/967` open beams); the fixes (centre-mounted
+  1083-ray lidar, one seam ray, grazing beams reported not scored) are Amendment 1. The gap
+  pilot's MuJoCo baseline runs without motor lag (Amendment 2), and 5 flights where the
+  harness failed before the pilot took control were re-flown (Amendment 3).
+- Deviations found while writing up: outcomes are judged on Gazebo's true pose with
+  forest-flight's own rules, not Gazebo contact as pre-registered, and the open-loop rate
+  step check was not run. Real-time factor `0.978` to `0.993` on every flight (MacBook Pro,
+  Apple M5 Pro).
+- Limits: software-in-the-loop only, nothing flew on hardware. The x500 is not a Crazyflie
+  and Froude scaling does not scale drag, rotor response or sensor rate. Calm air, two
+  densities, 50 forests each.
+
+```bash
+python scripts/px4_conversion_check.py   # check 1: Gazebo lidar against forest-flight's beams
+python scripts/px4_mujoco_baseline.py    # the paired MuJoCo flights
+python scripts/px4_flight.py --pilot learned --density 0.15 --seeds 39000000:39000050 --out results/m34_px4/flights.jsonl
+python scripts/px4_score.py --check      # rebuild the summary and compare byte for byte
+```
+
 ## What was learned on the way
 
 The first sensor was a ring of 8 beams, 45 degrees apart. A policy trained with it did no
@@ -1608,7 +1665,7 @@ Each milestone has a prose walkthrough in `docs/` that explains the design choic
 evidence for them, and what can and cannot be claimed: `m1_simulator.pdf`,
 `m2_learning.pdf`, `m3_comparison.pdf`, `m4_stress.pdf`, `m5_census.pdf`, `m6_cpp_port.pdf`,
 `m7_assurance.pdf`, `m8_selection.pdf`, `m9_retrain.pdf`, `m10_checkpoints.pdf`,
-`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf`, `m30_wind_isolation_v2.pdf`, `m31_dead_beam_memory.pdf`, `m32_hardening.pdf` and `m33_dead_beam_recurrent.pdf`.
+`m11_fault_validation.pdf`, `m12_staged.pdf`, `m13_blocked_training.pdf`, `m14_realism.pdf`, `m15_lag_training.pdf`, `m16_wind_training.pdf`, `m17_long_training.pdf`, `m18_sense_wind.pdf`, `m19_estimate_wind.pdf`, `m20_both_inputs.pdf`, `m21_blank_training.pdf`, `m22_drag_accel.pdf`, `m23_lr_decay.pdf`, `m24_wind_monitor.pdf`, `m25_unified_recipe.pdf`, `m26_velocity_noise.pdf`, `m27_wind_fallback.pdf`, `m28_wind_isolation.pdf`, `m29_dead_beam_flag.pdf`, `m30_wind_isolation_v2.pdf`, `m31_dead_beam_memory.pdf`, `m32_hardening.pdf`, `m33_dead_beam_recurrent.pdf` and `m34_px4_sitl.pdf`.
 
 ## Quickstart
 
@@ -1788,4 +1845,6 @@ tests/           136 tests: behaviour, statistics, selection rules, run-time ass
    On hold, with the hardware path, until there is hardware to check it against.
 3. Measure or source the rest of the vehicle's numbers (thrust-to-weight ratio, sensor
    timing, wind, velocity estimation error) so the realism strengths stop being guesses.
-4. Run the C++ policy against a real autopilot stack in software-in-the-loop.
+4. Extend the PX4 software-in-the-loop test: the handover from PX4's hover to the policy
+   (where all three learned collisions in milestone 34 happened), wind, sensor faults and
+   denser forest, and a smaller Froude scale to test how much the slower time scale helped.
