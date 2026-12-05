@@ -81,3 +81,11 @@ Check 1 failed three times before it passed. All four attempts used the same 5 c
 5. **Attempt 4 (A, B and C):** 260 of 260 scored tree hits within 0.05 m (worst 0.038 m), 967 of 967 open beams read open, 23 grazing beams of which 21 agreed anyway. PASS.
 
 Changes A to C alter only how the lidar is mounted and read, not the pilots, forests, predictions or pass thresholds of P1 to P8. The flown airframe keeps the x500's mass, inertia, motors and PX4 parameters, so it still runs as PX4 airframe 4013.
+
+## Amendment 2 (Dec 5, 2026, before any scored PX4 flight)
+
+The paired MuJoCo baseline was first run with both pilots in the M25 unified environment (motor lag 0.07 s, drag 0.25 1/s), as written in `scripts/px4_mujoco_baseline.py` at commit `c7550de`. The gap pilot then reached the goal on 1 of 20 empty fields, 1 of 50 forests at density 0.15 and 0 of 50 at 0.30, while the learned stack reached it on all 120. A check on 20 unscored seeds (39,950,100 to 39,950,119) showed why: the gap pilot's own cascaded controller cannot fly with 0.07 s of motor lag (2 of 20 in an empty field with lag alone, 20 of 20 without it; drag alone costs little), which milestone 14 had already found.
+
+In PX4 the gap pilot does not use that controller: only its planner runs, and PX4 flies the velocity setpoints. So the baseline that P3 compares against is the gap pilot in the default forest-flight environment (no lag, no drag), the conditions it was built and measured in through milestones 1 to 5. The learned stack keeps the M25 unified environment, which is the one it was trained in. The first baseline is kept as `results/m34_px4/mujoco_baseline_attempt1.jsonl` and the unified-environment gap pilot is still flown and reported as `gap_unified`, not scored.
+
+This choice was made after seeing the first baseline, which is a MuJoCo result, and before any scored PX4 flight. P6 ("the reverse of the MuJoCo ordering") is unaffected: the learned stack is ahead of the gap pilot in MuJoCo under either baseline.
