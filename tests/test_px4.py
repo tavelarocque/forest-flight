@@ -58,3 +58,22 @@ def test_open_beams_and_down_beam():
     beams = lidar_to_beams(scan, altitude=6.0, params=params)
     assert np.all(beams[:-1] == params.beam_range)
     assert beams[-1] == 6.0 / SCALE
+
+
+def test_frames_round_trip():
+    from forest_flight.px4 import ff_to_ned_position, ff_to_ned_velocity, ff_yaw_to_ned, px4_to_ff
+
+    # Level, nose pointing north (PX4 yaw 0) is forest-flight yaw +90 degrees.
+    pos, vel, rot, omega, accel = px4_to_ff(
+        [10.0, 5.0, -5.0], [1.0, 0.0, 0.0], (1.0, 0.0, 0.0, 0.0), [0.1, 0.2, 0.3], [0.0, 0.0, -9.81]
+    )
+    assert np.allclose(pos, [1.0, 2.0, 1.0])
+    assert np.allclose(vel, [0.0, 1.0 / math.sqrt(SCALE), 0.0])
+    assert np.allclose(rot[:, 0], [0.0, 1.0, 0.0])  # body x (nose) points north = forest-flight +y
+    assert np.allclose(rot[:, 2], [0.0, 0.0, 1.0])  # body z up
+    assert np.allclose(accel, [0.0, 0.0, 9.81])  # an accelerometer at rest reads +g along body up
+    assert np.allclose(omega, np.array([0.1, -0.2, -0.3]) * math.sqrt(SCALE))
+    assert np.allclose(ff_to_ned_position(pos), [10.0, 5.0, -5.0])
+    assert np.allclose(ff_to_ned_velocity(vel), [1.0, 0.0, 0.0])
+    assert abs(ff_yaw_to_ned(math.pi / 2)) < 1e-12  # facing +y (north) is PX4 yaw 0
+    assert abs(ff_yaw_to_ned(0.0) - math.pi / 2) < 1e-12  # facing +x (east) is PX4 yaw 90 degrees

@@ -109,3 +109,56 @@ def lidar_to_beams(
     if params.down_beam:
         out[-1] = min(max(altitude, 0.0) / scale, params.beam_range)
     return out
+
+
+# ---------------------------------------------------------------- frames and units
+# PX4 reports in NED (x north, y east, z down) with a FRD body (x forward, y right, z down).
+# forest-flight works in its own world frame (x east towards the goal, y north, z up) with a
+# FLU body. Gazebo's world frame is ENU, so forest-flight's world is Gazebo's divided by SCALE.
+_NED_TO_ENU = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
+_FLU_TO_FRD = np.diag([1.0, -1.0, -1.0])
+
+
+def quat_to_matrix(w: float, x: float, y: float, z: float) -> np.ndarray:
+    """Rotation matrix of a unit quaternion (body to world)."""
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def px4_to_ff(pos_ned, vel_ned, q_ned_frd, omega_frd, accel_frd, scale: float = SCALE):
+    """PX4 state in world units to forest-flight state in Crazyflie units.
+
+    Returns pos, vel (world frame), rot (FLU body to world), omega and specific force (FLU body).
+    Lengths divide by scale, velocities by sqrt(scale), rates multiply by sqrt(scale),
+    accelerations are unchanged (Froude scaling keeps g).
+    """
+    v = math.sqrt(scale)
+    pos = _NED_TO_ENU @ np.asarray(pos_ned, dtype=float) / scale
+    vel = _NED_TO_ENU @ np.asarray(vel_ned, dtype=float) / v
+    rot = _NED_TO_ENU @ quat_to_matrix(*q_ned_frd) @ _FLU_TO_FRD
+    omega = _FLU_TO_FRD @ np.asarray(omega_frd, dtype=float) * v
+    accel = _FLU_TO_FRD @ np.asarray(accel_frd, dtype=float)
+    return pos, vel, rot, omega, accel
+
+
+def ff_to_ned_position(p_ff, scale: float = SCALE) -> np.ndarray:
+    return _NED_TO_ENU @ (np.asarray(p_ff, dtype=float) * scale)  # the swap is its own inverse
+
+
+def ff_to_ned_velocity(v_ff, scale: float = SCALE) -> np.ndarray:
+    return _NED_TO_ENU @ (np.asarray(v_ff, dtype=float) * math.sqrt(scale))
+
+
+def ff_yaw_to_ned(yaw_ff: float) -> float:
+    """forest-flight yaw (from east, counter-clockwise) to PX4 yaw (from north, clockwise)."""
+    return math.atan2(math.cos(yaw_ff), math.sin(yaw_ff))
+
+
+def ff_rates_to_frd(rates_flu, scale: float = SCALE) -> np.ndarray:
+    """Body rates commanded in Crazyflie units (FLU) to PX4 body rates (FRD, world units)."""
+    return _FLU_TO_FRD @ np.asarray(rates_flu, dtype=float) / math.sqrt(scale)
