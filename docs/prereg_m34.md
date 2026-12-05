@@ -89,3 +89,11 @@ The paired MuJoCo baseline was first run with both pilots in the M25 unified env
 In PX4 the gap pilot does not use that controller: only its planner runs, and PX4 flies the velocity setpoints. So the baseline that P3 compares against is the gap pilot in the default forest-flight environment (no lag, no drag), the conditions it was built and measured in through milestones 1 to 5. The learned stack keeps the M25 unified environment, which is the one it was trained in. The first baseline is kept as `results/m34_px4/mujoco_baseline_attempt1.jsonl` and the unified-environment gap pilot is still flown and reported as `gap_unified`, not scored.
 
 This choice was made after seeing the first baseline, which is a MuJoCo result, and before any scored PX4 flight. P6 ("the reverse of the MuJoCo ordering") is unaffected: the learned stack is ahead of the gap pilot in MuJoCo under either baseline.
+
+## Amendment 3 (Dec 5, 2026, during the scored run, before any re-flight)
+
+The pre-registration did not say what to do when the harness fails before the pilot flies. By 3:50 pm, 4 of the 193 flights logged had done that: two gap flights at density 0.15 (seeds 39,000,047 and 39,000,049) where offboard takeoff did not settle within 60 s, and two learned flights (39,000,023 at 0.15 and 39,100,001 at 0.30) where PX4 sent no MAVLink heartbeat. In all four the pilot never took control, so the record says nothing about the pilot. They are logged as `harness_error`, not as an outcome.
+
+Rule: after the six specs finish, each seed whose latest record is a `harness_error` is flown again with the same command, up to 3 attempts in all. Scoring uses, for each pilot, density and seed, the one record that is not a `harness_error`. A seed that still errors after 3 attempts is reported as missing and left out of that cell's denominator, and the count of missing seeds is stated beside every rate that lacks it. Every `harness_error` line stays in `results/m34_px4/flights.jsonl`. A failure after the pilot has taken control is never a harness error: it is judged as a crash, out of bounds or timeout like any other flight.
+
+This rule was written after seeing part of the scored results, which is why it is limited to failures that happen before the pilot takes control, where no result of the pilot can depend on it. It changes no pilot, forest, prediction or threshold.
