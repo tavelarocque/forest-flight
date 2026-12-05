@@ -69,3 +69,15 @@ The honest expectation is yes for Readout 1 and partly for Readout 2. P5 and P6 
 ## Wording rule (proposed for the hub)
 
 Say "ran in PX4 software-in-the-loop with Gazebo". Never say it flew on PX4 hardware or on a real drone. Name the x500 and the scaling whenever PX4 success rates are quoted.
+
+## Amendment 1 (Dec 5, 2026, before any scored flight)
+
+Check 1 failed three times before it passed. All four attempts used the same 5 check forests (seeds 39,900,000 to 39,900,004, never used for scoring) and the same 50 poses, and all four results are kept in `results/m34_px4/` (`conversion_check_attempt1.md` to `_attempt3.md`, and `conversion_check.md` for the pass). No scored forest and no flight was involved.
+
+1. **Attempt 1 (stock airframe, nearest ray):** 254 of 272 tree hits within 0.05 m. Every miss was at a trunk edge: the stock x500 mounts the lidar 0.12 m ahead of the body centre, so near a trunk's edge the lidar ray and forest-flight's centre ray can disagree on hit or miss, and part of what the centre ray sees is hidden from the lidar. No mapping can recover that.
+2. **Change A:** the airframe flown is `sim_models/x500_lidar_2d_ff`, PX4's x500 unchanged except that the stock lidar's sensor is mounted over the body centre (same height), with 1083 rays over plus or minus 135.25 degrees instead of 1080 over plus or minus 135, so the rays fall exactly 0.25 degrees apart and every forest-flight beam angle is exactly one ray. This replaces "stock `gz_x500_lidar_2d` airframe" in the Setup, and replaces "taking the lidar ray nearest each angle" with "taking the ray at exactly each angle". Attempts 2 and 3: 250 to 261 of about 260 to 272 within 0.05 m.
+3. **Change B:** a full raw scan compared ray by ray with exact geometry showed that Gazebo's GPU lidar returns a wrong direction on exactly two rays, at -135 and -45 degrees (the -135 ray reads what is at -45), which matches the seams between the views Gazebo renders the wide lidar from. Every other ray agreed. The one forest-flight beam on a seam, -135 degrees, now reads the next ray towards the nose (0.25 degrees away). `SEAM_DEGREES` in `forest_flight/px4.py` records this.
+4. **Change C, pass rule:** beams whose ray passes within half a lidar ray width (0.125 degrees) of a trunk's silhouette are reported but not scored, because a rendered ray and an exact ray can disagree on hit or miss there. Open beams are now scored too (they must read at least 3.95 m), which makes the rule stricter, not looser.
+5. **Attempt 4 (A, B and C):** 260 of 260 scored tree hits within 0.05 m (worst 0.038 m), 967 of 967 open beams read open, 23 grazing beams of which 21 agreed anyway. PASS.
+
+Changes A to C alter only how the lidar is mounted and read, not the pilots, forests, predictions or pass thresholds of P1 to P8. The flown airframe keeps the x500's mass, inertia, motors and PX4 parameters, so it still runs as PX4 airframe 4013.
